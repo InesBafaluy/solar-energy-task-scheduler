@@ -57,7 +57,8 @@ We start with manual data uploads and a simple interface. Automatic monitoring i
 ## Building the agenda: choice of method
 
 Building the agenda is a **constraint scheduling** problem. Methods used :
-- **OR-Tools (CP-SAT)**: **selected**. Fast (a few seconds), handles cumulative power constraints | - **No library (tested on the sample data)** : **not retained**. Gives the same schedule as OR-Tools on a sunny day, but a lower total priority on a cloudy day (13 vs 16), because it places the highest-priority task first even when it uses most of the available energy. This is why we did not keep this method: it never reconsiders a task once placed, while OR-Tools looks for the best combination of all tasks at once.
+- **OR-Tools (CP-SAT)**: **selected**. Fast (a few seconds), handles cumulative power constraints | 
+- **No library (tested on the sample data)** : **not retained**. Gives the same schedule as OR-Tools on a sunny day, but a lower total priority on a cloudy day (13 vs 16), because it places the highest-priority task first even when it uses most of the available energy. This is why we did not keep this method: it never reconsiders a task once placed, while OR-Tools looks for the best combination of all tasks at once.
 
 
 ## Decisions made
