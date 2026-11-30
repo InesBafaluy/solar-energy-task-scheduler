@@ -194,6 +194,7 @@ const SETTINGS = {
   timelineStartHour: 6,                    // the agenda timeline goes from 6:00 ...
   timelineEndHour: 22,                     // ... to 22:00
   maxDateTabs: 7,                          // number of real days shown as tabs (the most recent ones)
+  testDays: [],                            // test days the server can recompute without internet (sunny, cloudy)
 };
 const PRIORITY_LABELS = { 5: 'very high', 4: 'high', 3: 'medium', 2: 'low', 1: 'very low' };  // 5 = most important
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -475,8 +476,9 @@ function htmlNow() {
 // Warning when the task list was saved after this agenda was computed
 function htmlStaleNotice() {
   const day = state.days.find(d => d.id === state.dayId);
-  if (!day || !day.is_date || !state.tasksChanged || state.tasksChanged <= day.computed_epoch) return '';
-  const canPlan = day.id >= dateIso(0) && !(state.planning && state.planning.running);
+  if (!day || !state.tasksChanged || state.tasksChanged <= day.computed_epoch) return '';
+  const canPlan = (day.is_date ? day.id >= dateIso(0) : SETTINGS.testDays.includes(day.id))
+                  && !(state.planning && state.planning.running);
   return '<div class="message" style="margin-bottom:14px">The task list was changed after this agenda was computed: '
     + 'it does not include the changes yet.'
     + (canPlan ? ' <button class="btn plan" style="margin-left:10px" onclick="planDay(\'' + day.id + '\')">Plan this day again</button>' : '')
@@ -752,6 +754,12 @@ function htmlTasksPage() {
     + '<p class="note" style="margin-top:12px">The site downloads the weather forecast, predicts the solar production and '
     + 'builds the agenda with the saved task list (main.py). It usually takes about a minute. '
     + 'Every evening from ' + hourText(SETTINGS.autoPlanHour) + ' it also plans the next day by itself.</p>'
+    + (SETTINGS.testDays.length
+        ? '<p class="note">No internet, or a weather file missing? Recompute a <b>test day</b> with the saved task list '
+          + '(scheduler only, with the forecast of data/sample): '
+          + SETTINGS.testDays.map(d => '<button class="btn" style="margin-left:6px" onclick="planDay(\'' + escapeHtml(d)
+              + '\')">' + escapeHtml(dayLabel(d)) + '</button>').join('') + '</p>'
+        : '')
     + '<div id="plan-status">' + htmlPlanStatus() + '</div></div>';
 }
 
@@ -769,9 +777,24 @@ function htmlPlanStatus() {
   } else if (p.ok === false) {
     html += '<div class="message error">✗ The planning of <b>' + escapeHtml(dayLabel(p.day)) + '</b> failed (at '
       + escapeHtml(p.finished) + '). The old agenda, if any, was kept.'
-      + '<details><summary>What main.py said</summary><pre class="log">' + escapeHtml(p.log || '(nothing)') + '</pre></details></div>';
+      + htmlFailureHint(p.log || '')
+      + '<details><summary>What the program said</summary><pre class="log">' + escapeHtml(p.log || '(nothing)') + '</pre></details></div>';
   }
   return html;
+}
+
+// A short explanation for the most common reasons why main.py fails
+function htmlFailureHint(log) {
+  const missingFile = log.match(/No such file or directory: '([^']+)'/);
+  const missingModule = log.match(/No module named '([^']+)'/);
+  let hint = '';
+  if (missingFile) hint = 'The file <code>' + escapeHtml(missingFile[1]) + '</code> is missing. Files of data/private are not '
+    + 'on GitHub: ask the group for it and put it in that folder.';
+  else if (missingModule) hint = 'The Python module <b>' + escapeHtml(missingModule[1].split('.')[0]) + '</b> is missing: '
+    + 'in the terminal, <code>pip install ' + escapeHtml(missingModule[1].split('.')[0]) + '</code>, then try again.';
+  else if (/getaddrinfo|ConnectionError|Max retries|timed out/i.test(log)) hint = 'No internet: the weather forecast could not be downloaded.';
+  if (SETTINGS.testDays.length) hint += (hint ? ' ' : '') + 'Meanwhile, a test day can be recomputed with the buttons above.';
+  return hint ? '<p style="margin:6px 0">' + hint + '</p>' : '';
 }
 
 // ---- actions of the task editor ----

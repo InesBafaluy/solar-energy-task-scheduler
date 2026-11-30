@@ -3,6 +3,7 @@
 #   - it shows the agendas written by the scheduler    (outputs/agenda_<day>.csv and outputs/hourly_<day>.csv)
 #   - the keepers can change the list of their tasks  (data/sample/tasks.csv, the file read by schedule.py)
 #   - the keepers can plan a day with one button       (the site runs main.py for that day)
+#     or recompute a test day without internet         (the site runs schedule.run('sunny') or 'cloudy')
 #   - every evening the site plans the next day itself (so the agenda of tomorrow is always ready)
 #
 # Install Flask once :  pip install flask
@@ -37,6 +38,7 @@ TASKS_PATH = os.path.join('data', 'sample', 'tasks.csv')            # the file r
 TASKS_BACKUP_PATH = os.path.join('data', 'sample', 'tasks_backup.csv')
 TASK_COLUMNS = ['task_id', 'name', 'priority', 'duration_min', 'power_kw',
                 'earliest_start', 'deadline', 'forced_start']        # the columns used by schedule.py
+TEST_DAYS = ['sunny', 'cloudy']   # the test days of schedule.py (forecast in data/sample/forecast_<day>.csv)
 AUTO_PLAN_HOUR = 18          # every day from 18:00, the site plans the next day by itself
 PLAN_TIMEOUT_S = 15 * 60     # main.py is stopped if it takes more than 15 minutes
 FIRST_PORT = 8000            # the site uses the first free port from 8000
@@ -74,6 +76,11 @@ def is_date(text):
         return False
 
 
+def is_test_day(text):
+    """True for a test day of schedule.py whose forecast file exists (no internet needed to plan it)."""
+    return text in TEST_DAYS and os.path.exists(os.path.join('data', 'sample', 'forecast_' + text + '.csv'))
+
+
 def agenda_paths(day):
     return (os.path.join(config.OUTPUT_DIR, 'agenda_' + day + '.csv'),
             os.path.join(config.OUTPUT_DIR, 'hourly_' + day + '.csv'))
@@ -96,9 +103,12 @@ def list_days():
 # Planning : run main.py for one day, in the background
 # ------------------------------------------------------------------------------------------------
 def run_main(day, battery_kwh):
-    command = [sys.executable, 'main.py', day]                     # sys.executable = the Python running this site
-    if battery_kwh is not None:
-        command.append(str(battery_kwh))                           # optional 2nd argument of main.py
+    if is_date(day):                                               # a real day : weather, prediction, scheduler
+        command = [sys.executable, 'main.py', day]                 # sys.executable = the Python running this site
+        if battery_kwh is not None:
+            command.append(str(battery_kwh))                       # optional 2nd argument of main.py
+    else:                                                          # a test day : only the scheduler of schedule.py
+        command = [sys.executable, '-c', 'from src.schedule import schedule; schedule.run("' + day + '")']
     environment = dict(os.environ, PYTHONIOENCODING='utf-8')       # the accents in the messages of schedule.py
     try:
         result = subprocess.run(command, cwd=PROJECT_DIR, capture_output=True, text=True, encoding='utf-8',
@@ -108,7 +118,7 @@ def run_main(day, battery_kwh):
     except subprocess.TimeoutExpired:
         log, ok = 'main.py took more than ' + str(PLAN_TIMEOUT_S // 60) + ' minutes and was stopped.', False
     except OSError as error:
-        log, ok = 'Could not start main.py : ' + str(error), False
+        log, ok = 'Could not start the planning : ' + str(error), False
     with planning_lock:
         planning.update(running=False, ok=ok, log=log[-5000:], finished=datetime.now().strftime('%H:%M:%S'))
     print(datetime.now().strftime('%H:%M'), 'planning of', day, ':', 'done' if ok else 'FAILED (the site shows why)')
@@ -121,7 +131,7 @@ def start_planning(day, battery_kwh=None):
             return False
         planning.update(running=True, day=day, ok=None, log='', started=datetime.now().strftime('%H:%M:%S'),
                         finished=None)
-    print(datetime.now().strftime('%H:%M'), 'planning of', day, 'started (main.py)')
+    print(datetime.now().strftime('%H:%M'), 'planning of', day, 'started')
     threading.Thread(target=run_main, args=(day, battery_kwh), daemon=True).start()
     return True
 
@@ -177,7 +187,8 @@ def output_file(file_name):
 # ------------------------------------------------------------------------------------------------
 @app.route('/api/config')
 def api_config():
-    return jsonify({'shelterName': config.SHELTER_NAME, 'outputsFolder': '/outputs/', 'autoPlanHour': AUTO_PLAN_HOUR})
+    return jsonify({'shelterName': config.SHELTER_NAME, 'outputsFolder': '/outputs/', 'autoPlanHour': AUTO_PLAN_HOUR,
+                    'testDays': [day for day in TEST_DAYS if is_test_day(day)]})
 
 
 @app.route('/api/days')
@@ -290,8 +301,8 @@ def api_plan_status():
 def api_plan():
     body = request.get_json()
     day = str(body.get('day', ''))
-    if not is_date(day):
-        return jsonify({'ok': False, 'error': 'Choose a day (YYYY-MM-DD).'}), 400
+    if not is_date(day) and not is_test_day(day):
+        return jsonify({'ok': False, 'error': 'Choose a day (YYYY-MM-DD) or a test day.'}), 400
     battery = body.get('battery_kwh')
     if battery in ('', None):
         battery = None                                             # main.py then uses its own default
