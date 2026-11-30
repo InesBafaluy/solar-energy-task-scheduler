@@ -1,38 +1,38 @@
-# Objectif : construire l'agenda du refuge (quelles tâches, à quelle heure) avec OR-Tools (CP-SAT),
+# Objectif de ce script : construire l'agenda du refuge (quelles tâches, à quelle heure) avec OR-Tools (CP-SAT),
 # à partir de la production solaire, de la batterie et du groupe électrogène
 
-import os                                        # chemins de fichiers (notebook 1)
+import os                                        # chemins de fichiers 
 import json                                      # lecture de system.json
-import numpy as np                               # tableaux numpy (notebook 4)
-import pandas as pd                              # tableaux pandas (notebook 9)
-import plotly.express as px                      # graphique interactif (notebook 10)
+import numpy as np                               # tableaux numpy 
+import pandas as pd                              # tableaux pandas 
+import plotly.express as px                      # graphique interactif
 from ortools.sat.python import cp_model          # solveur OR-Tools
 
-DATA, OUT = os.path.join("data", "sample"), "outputs"   # dossiers d'entrée et de sortie (affectation multiple)
+DATA, OUT = os.path.join("data", "sample"), "outputs"   # dossiers d'entrée et de sortie
 
 
-############## 1. OUTILS : convertir les heures
+############## 1. OUTILS : convertir les heures ########################################
 
 # HH:MM -> minutes
 # Le solveur ne comprend que des nombres : on compte les heures en minutes depuis minuit
 def to_min(hhmm):                                # "08:30" -> 510
-    h, m = hhmm.split(":")                       # split : coupe la chaîne sur ":" (notebook 2)
-    return int(h) * 60 + int(m)                  # conversion de type int() (notebook 2)
+    h, m = hhmm.split(":")                       # split : coupe la chaîne sur ":" 
+    return int(h) * 60 + int(m)                  # conversion de type int()
 
 
 # minutes -> HH:MM
-# L'inverse de la fonction précédente, pour que l'agenda soit lisible par un humain
+# L'inverse de la fonction précédente, pour que l'agenda soit lisible 
 def to_hhmm(mn):                                 # 510 -> "08:30"
-    return f"{mn // 60:02d}:{mn % 60:02d}"       # f-string, division entière // et modulo % (notebooks 1 et 2)
+    return f"{mn // 60:02d}:{mn % 60:02d}"       # f-string, division entière // et modulo % 
 
 
-############## 2. LECTURE DES DONNÉES
+############## 2. LECTURE DES DONNÉES ########################################
 
 # Lit les 3 fichiers d'entrée : paramètres du système, prévision horaire, liste des tâches
 # Ajoute aux tâches les colonnes utiles au solveur : début au plus tôt / au plus tard, énergie en kWh
-def load_data(scenario="sunny"):                 # argument par défaut (notebook 7)
+def load_data(scenario="sunny"):                 # argument par défaut
     with open(os.path.join(DATA, "system.json"), encoding="utf-8") as f:   # ouvre le fichier du système
-        system = json.load(f)                    # dictionnaire des paramètres (notebook 2)
+        system = json.load(f)                    # dictionnaire des paramètres
     forecast = pd.read_csv(os.path.join(DATA, f"forecast_{scenario}.csv"))   # prévision horaire
     t = pd.read_csv(os.path.join(DATA, "tasks.csv"))   # liste des tâches
 
@@ -41,11 +41,11 @@ def load_data(scenario="sunny"):                 # argument par défaut (noteboo
     fm = t["forced_start"].map(to_min, na_action="ignore")   # .map : minute imposée (NaN si tâche libre)
 
     # Fenêtre de départ possible
-    t["lo"] = np.where(t["forced"], fm, t["earliest_start"].map(to_min))   # début au plus tôt (np.where, notebook 4)
+    t["lo"] = np.where(t["forced"], fm, t["earliest_start"].map(to_min))   # début au plus tôt
     t["hi"] = np.where(t["forced"], fm, t["deadline"].map(to_min) - t["duration_min"])   # début au plus tard
 
     t["energy_kwh"] = t["power_kw"] * t["duration_min"] / 60   # énergie de la tâche (calcul sur toute la colonne)
-    return system, forecast, t                   # renvoie trois objets (tuple)
+    return system, forecast, t                   # renvoie trois objets (un tuple)
 
 
 # Convertion des unités : le solveur ne gère que des entiers : kW -> W, kWh -> W·min
@@ -54,20 +54,20 @@ def to_watts(system, forecast):
     E = {k: int(v * 60000) for k, v in system.items() if k.endswith("_kwh") and not isinstance(v, dict)}   # kWh -> W·min
     pv = (forecast["pv_kw"] * 1000).round().astype(int).tolist()   # production solaire par heure (W)
     base = (forecast["base_load_kw"] * 1000).round().astype(int).tolist()   # consommation de base par heure (W)
-    return W, E, pv, base                        # renvoie quatre objets (tuple)
+    return W, E, pv, base                        # renvoie quatre objets (des tuples)
 
 
-############## 3. LE MODÈLE OR-TOOLS
+############## 3. LE MODÈLE OR-TOOLS ########################################
 
-# Pour chaque tâche : une minute de départ (entier), « planifiée ou non » (booléen),
+# Pour chaque tâche : une minute de départ (entier), « planifiée ou non » (booléen)
 # et un bloc continu de durée fixe, donc non interruptible
 def add_tasks(mdl, use):
     S, P, iv, dem = {}, {}, [], []               # dictionnaires (départs, présence) et listes (blocs, puissances)
-    for t in use.itertuples():                   # boucle for sur chaque tâche (notebook 5)
+    for t in use.itertuples():                   # boucle for sur chaque tâche
         S[t.task_id] = mdl.NewIntVar(int(t.lo), int(t.hi), "")   # variable : minute de démarrage
         P[t.task_id] = mdl.NewConstant(1) if t.forced else mdl.NewBoolVar("")   # planifiée (1) ou non (0) ; toujours 1 si déjà réalisée
         iv.append(mdl.NewOptionalFixedSizeIntervalVar(S[t.task_id], int(t.duration_min), P[t.task_id], ""))   # bloc non interruptible
-        dem.append(int(round(t.power_kw * 1000)))   # puissance demandée par ce bloc (W)
+        dem.append(int(round(t.power_kw * 1000)))   # puissance demandée par ce bloc (en W)
     return S, P, iv, dem                         # départs, présence, blocs, puissances
 
 
@@ -77,7 +77,7 @@ def add_power(mdl, iv, dem, gen, pv, base, inv, batt):
     for h in range(24):                          # pour chacune des 24 heures
         avail = mdl.NewIntVar(0, inv, "")        # puissance disponible pour les tâches
         mdl.AddMinEquality(avail, [inv - base[h], max(0, pv[h] + batt - base[h]) + gen[h]])   # min(onduleur, solaire + batterie + groupe)
-        blocked = mdl.NewIntVar(0, inv, "")      # puissance NON disponible
+        blocked = mdl.NewIntVar(0, inv, "")      # puissance non disponible
         mdl.Add(blocked == inv - avail)          # = onduleur - disponible
         iv.append(mdl.NewFixedSizeIntervalVar(60 * h, 60, ""))   # faux bloc d'une heure qui « réserve » cette puissance
         dem.append(blocked)                      # sa demande = la puissance bloquée
@@ -89,7 +89,7 @@ def task_energy(mdl, use, S, P, h):
     used = []                                    # liste des énergies, une par tâche
     for t in use.itertuples():                   # pour chaque tâche utilisable
         if t.hi + t.duration_min <= 60 * h or t.lo >= 60 * h + 60:   # tâche qui ne peut pas toucher cette heure
-            continue                             # on passe à la suivante (continue, notebook 5)
+            continue                             # on passe à la suivante
 
         # Minutes de la tâche qui tombent dans l'heure h
         end, beg, ov, ove = [mdl.NewIntVar(0, 1500, "") for _ in range(4)]   # fin coupée, début coupé, minutes dans l'heure, idem si planifiée
@@ -99,7 +99,7 @@ def task_energy(mdl, use, S, P, h):
 
         # On ne compte ces minutes que si la tâche est planifiée
         mdl.Add(ove == ov).OnlyEnforceIf(P[t.task_id])   # tâche planifiée : on compte
-        mdl.Add(ove == 0).OnlyEnforceIf(P[t.task_id].Not())   # tâche non planifiée : 0
+        mdl.Add(ove == 0).OnlyEnforceIf(P[t.task_id].Not())   # tâche non planifiée : 0 (on ne compte pas)
         used.append(int(round(t.power_kw * 1000)) * ove)   # énergie = puissance x minutes
     return sum(used)                             # énergie totale des tâches dans l'heure h
 
@@ -125,7 +125,7 @@ def solve(system, forecast, tasks, soc0, time_limit=20):
 
     # Variables et contraintes
     S, P, iv, dem = add_tasks(mdl, use)          # variables des tâches
-    gen = [mdl.NewIntVar(0, W["genset_derated_kw"], "") for _ in range(24)]   # liste en compréhension (notebook 7) : groupe par heure, 12 kW max à 2 500 m
+    gen = [mdl.NewIntVar(0, W["genset_derated_kw"], "") for _ in range(24)]   # liste : groupe par heure, 12 kW max à 2 500 m
     mdl.Add(sum(gen) <= int(system["genset_max_kwh_per_day"] * 1000))   # budget carburant de la journée
     add_power(mdl, iv, dem, gen, pv, base, W["inverter_max_kw"], W["battery_max_discharge_kw"])   # contraintes de puissance
     add_battery(mdl, use, S, P, gen, pv, base, soc0, E["battery_capacity_kwh"],
@@ -142,21 +142,21 @@ def solve(system, forecast, tasks, soc0, time_limit=20):
     status = solver.StatusName(solver.Solve(mdl))   # résolution, puis nom du statut
     if status not in ("OPTIMAL", "FEASIBLE"):   # aucun agenda trouvé
         return None, None, status                # on le signale
-    plan = {k: solver.Value(S[k]) for k in S if solver.Value(P[k])}   # dict : tâche planifiée -> minute de départ
+    plan = {k: solver.Value(S[k]) for k in S if solver.Value(P[k])}   # dictionnaire : tâche planifiée -> minute de départ
     return plan, [solver.Value(g) for g in gen], status   # agenda, groupe par heure, statut
 
 
-############## 4. VÉRIFICATION (indépendante du solveur)
+############## 4. VÉRIFICATION (indépendante du solveur) ########################################
 
 # On recalcule tout à la main avec numpy pour vérifier que l'agenda respecte les contraintes :
 # puissance disponible, réserve de batterie, cible de fin de journée
 def check(tasks, plan, gen, forecast, system, soc0):
     # Puissance des tâches minute par minute
-    load = np.zeros(1440)                        # 1440 minutes dans une journée (notebook 4)
+    load = np.zeros(1440)                        # 1440 minutes dans une journée
     for t in tasks.itertuples():                 # pour chaque tâche
         if t.task_id in plan:                    # si elle est planifiée
             load[plan[t.task_id]:plan[t.task_id] + t.duration_min] += t.power_kw   # slicing : on ajoute sa puissance sur ses minutes
-    by_hour = load.reshape(24, 60)               # 24 heures x 60 minutes (notebook 4)
+    by_hour = load.reshape(24, 60)               # 24 heures x 60 minutes
 
     # Puissance disponible, heure par heure
     pv, base, g = forecast["pv_kw"].to_numpy(), forecast["base_load_kw"].to_numpy(), np.array(gen) / 1000   # tableaux numpy (kW)
@@ -169,23 +169,23 @@ def check(tasks, plan, gen, forecast, system, soc0):
         socs.append(soc)                         # on mémorise le niveau
 
     # Les trois tests de validité
-    power_ok = (by_hour.max(axis=1) <= avail + 1e-6).all()   # tableau booléen + .all() : puissance respectée (notebook 4)
+    power_ok = (by_hour.max(axis=1) <= avail + 1e-6).all()   # tableau booléen + .all() : puissance respectée ?
     reserve_ok = min(socs) >= system["battery_reserve_kwh"] - 1e-6   # réserve respectée ?
     target_ok = socs[-1] >= system["end_of_day_soc_target_kwh"] - 1e-6   # objectif de fin de journée atteint ?
-    tests = [(power_ok, "puissance dépassée"), (reserve_ok, "batterie sous la réserve"), (target_ok, "objectif de fin de journée manqué")]   # (résultat, message)
-    problems = [msg for ok, msg in tests if not ok]   # on garde seulement les tests échoués
+    tests = [(power_ok, "puissance dépassée"), (reserve_ok, "batterie sous la réserve"), (target_ok, "objectif de fin de journée manqué")]   # (résultat)
+    problems = [msg for ok, msg in tests if not ok]   # on garde seulement les tests échoué
 
     # Bilan horaire
     hourly = pd.DataFrame({"hour": range(24), "pv_kw": pv, "base_kw": base, "genset_kw": g,
                            "tasks_kwh": kwh, "soc_kwh": socs}).round(3)   # bilan horaire pandas
-    return hourly.merge(forecast[["hour", "cloud_cover_pct"]], on="hour"), problems   # .merge : ajoute la nébulosité (clé "hour")
+    return hourly.merge(forecast[["hour", "cloud_cover_pct"]], on="hour"), problems 
 
 
-############## 5. RÉSULTATS
+############## 5. RÉSULTATS ########################################
 
 # Tableau pandas de l'agenda : une ligne par tâche, avec son statut et ses horaires
 def build_agenda(tasks, plan):
-    agenda = tasks.assign(start_min=tasks["task_id"].map(plan))   # .assign + .map(dict) : minute de départ, NaN si non planifiée
+    agenda = tasks.assign(start_min=tasks["task_id"].map(plan))   # minute de départ, NaN si non planifiée
     agenda["status"] = np.where(agenda["start_min"].notna(), "planifiée", "NON planifiée")   # np.where : texte selon le statut
     agenda["start"] = agenda["start_min"].map(lambda s: to_hhmm(int(s)), na_action="ignore")   # heure de début "HH:MM"
     agenda["end"] = (agenda["start_min"] + agenda["duration_min"]).map(lambda e: to_hhmm(int(e)), na_action="ignore")   # heure de fin
@@ -201,9 +201,9 @@ def save_results(agenda, hourly, scenario):
 
     # Graphique : seulement les tâches planifiées
     done = agenda[agenda["status"] == "planifiée"].copy()   # filtre booléen : tâches planifiées
-    for c, src in [("Début", "start"), ("Fin", "end")]:   # boucle sur deux colonnes (notebook 5)
-        done[c] = pd.to_datetime("2026-01-01 " + done[src])   # plotly veut des dates : jour fictif + heure
-    fig = px.timeline(done, x_start="Début", x_end="Fin", y="name", color="forced", title=f"Agenda : journée {scenario}")   # Gantt interactif
+    for c, src in [("Début", "start"), ("Fin", "end")]:   # boucle sur deux colonnes
+        done[c] = pd.to_datetime("2026-01-01 " + done[src])   # plotly nécessite des dates : jour fictif + heure
+    fig = px.timeline(done, x_start="Début", x_end="Fin", y="name", color="forced", title=f"Agenda : journée {scenario}")
     fig.update_yaxes(autorange="reversed").write_html(os.path.join(OUT, f"agenda_{scenario}.html"))   # première tâche en haut, puis sauvegarde en HTML
 
 
@@ -211,22 +211,22 @@ def save_results(agenda, hourly, scenario):
 # les tâches non planifiées, le groupe électrogène, la batterie finale et le résultat de la vérification
 def show(agenda, tasks, plan, gen, hourly, problems):
     print(agenda.to_string(index=False))         # agenda complet
-    print(agenda.groupby("status")["energy_kwh"].agg(["count", "sum"]).round(1))   # .groupby + .agg : nombre de tâches et énergie par statut
-    not_planned = sorted(set(tasks["task_id"]) - set(plan))   # différence de sets (notebook 2) : tâches non planifiées
-    print(f"Non planifiées : {not_planned} | groupe : {sum(gen) / 1000:.1f} kWh | batterie fin : {hourly['soc_kwh'].iloc[-1]:.1f} kWh")   # f-string
+    print(agenda.groupby("status")["energy_kwh"].agg(["count", "sum"]).round(1))   # .groupby : nombre de tâches et énergie par statut
+    not_planned = sorted(set(tasks["task_id"]) - set(plan))   # différence de sets : tâches non planifiées
+    print(f"Non planifiées : {not_planned} | groupe : {sum(gen) / 1000:.1f} kWh | batterie fin : {hourly['soc_kwh'].iloc[-1]:.1f} kWh")
     print("Vérification indépendante :", "OK" if not problems else problems)   # résultat du contrôle
 
 
-############## 6. PROGRAMME PRINCIPAL
+############## 6. PROGRAMME PRINCIPAL ########################################
 
 # Enchaîne toutes les étapes : lecture, résolution, agenda, vérification, sauvegarde, affichage
-def run(scenario="sunny", **options):            # **options : ex. time_limit=10 (notebook 7)
+def run(scenario="sunny", **options):            
     system, forecast, tasks = load_data(scenario)   # lecture des entrées
     soc0 = system["initial_soc_kwh"][scenario]   # batterie au début de la journée
     plan, gen, status = solve(system, forecast, tasks, soc0, **options)   # ** : on transmet les options au solveur
     print(f"\n=== {scenario} | batterie initiale {soc0} kWh | solveur : {status} ===")   # titre
     if plan is None:                             # pas d'agenda possible
-        return print("Aucun agenda possible : vérifier les tâches déjà réalisées.")   # message, puis on s'arrête
+        return print("Aucun agenda possible : vérifier les tâches déjà réalisées.")   # message et arrêt
     agenda = build_agenda(tasks, plan)           # tableau de l'agenda
     hourly, problems = check(tasks, plan, gen, forecast, system, soc0)   # vérification indépendante
     save_results(agenda, hourly, scenario)       # fichiers CSV et graphique
