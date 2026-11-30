@@ -48,6 +48,9 @@ class PlantDataTests(unittest.TestCase):
         self.path = self.root / "private/energy.csv"
         self.mock = patch.object(plant, "DeyeClient", FakeClient)
         self.mock.start()
+        weather_patch = patch.object(plant, "update_weather_csv")
+        self.weather_update = weather_patch.start()
+        self.addCleanup(weather_patch.stop)
         self.output = io.StringIO()
         self.quiet = redirect_stdout(self.output)
         self.quiet.__enter__()
@@ -79,6 +82,17 @@ class PlantDataTests(unittest.TestCase):
         saved = pd.read_csv(self.path)
         self.assertFalse(saved["timestamp_utc"].duplicated().any())
         self.assertTrue(self.path.with_suffix(".metadata.json").exists())
+
+    def test_energy_saves_also_update_weather(self):
+        FakeClient.samples = [sample("2026-04-01T08:00:00Z", 100)]
+        self.get(end_date="2026-04-01")
+        self.weather_update.assert_called_once_with(self.path)
+        self.weather_update.side_effect = plant.requests.ConnectionError("weather offline")
+        FakeClient.samples = [sample("2026-04-02T08:00:00Z", 200)]
+        result = self.get(end_date="2026-04-02")
+        self.assertEqual(len(result), 2)
+        self.assertEqual(len(pd.read_csv(self.path)), 2)
+        self.assertIn("Weather update incomplete", self.output.getvalue())
 
     def test_empty_api_still_creates_a_csv_with_headers(self):
         result = self.get(end_date="2026-04-01")

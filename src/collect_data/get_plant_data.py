@@ -9,9 +9,17 @@ import argparse
 from datetime import date, datetime, time, timedelta, timezone
 import json
 from pathlib import Path
+import sys
 from zoneinfo import ZoneInfo
 
+# Direct file execution also needs the project folder on the import path.
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
 import pandas as pd
+import requests
+
+from src.collect_data.update_weather import update_weather_csv
 
 # Support both "python -m src.collect_data.get_plant_data" and running this file.
 if __package__:
@@ -215,6 +223,14 @@ def _save_csv(frame, path):
     output["timestamp_utc"] = output["timestamp_utc"].map(lambda t: t.isoformat())
     output.to_csv(temporary, index=False)
     temporary.replace(path)
+    # Keep weather in step with each saved energy chunk, including a first run.
+    # A weather outage must not discard successfully downloaded measurements.
+    try:
+        update_weather_csv(path)
+    except (ValueError, KeyError, OSError, requests.RequestException) as error:
+        print(f"Weather update incomplete: {error}. Energy CSV was saved. "
+              "Retry with python -m src.collect_data.update_weather "
+              f'--energy-csv "{path}".', flush=True)
 
 
 def _describe_period(timestamps, zone):

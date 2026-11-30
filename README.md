@@ -81,3 +81,24 @@ Building the agenda is a **constraint scheduling** problem. Methods used :
 - Priorities count linearly: several small tasks can be scheduled ahead of one large high-priority task. To be adjusted if some tasks are essential.
 - The generator fuel budget (`genset_max_kwh_per_day`) is a placeholder value to be confirmed.
 
+## Evaluation and Python graphs
+
+Run from this project folder:
+
+```powershell
+python -m src.predict.predictors_comparator
+python -m src.predict.plot_evaluation --show
+```
+
+The comparison accepts at least 10 of 12 five-minute readings per hour. It runs
+chronological cross-validation and a separate one-calendar-year training window
+followed by later testing. The terminal report shows excluded-data percentages
+and monthly/seasonal errors; Matplotlib saves six graphs under
+`data/private/comparison/plots/`. The plotting command redraws saved results
+without retraining. Source units and the weather path follow this project
+configuration. See [evaluation instructions](docs/predictors-comparison.md).
+
+Shared generation aggregation, weather cleaning, training-data joins and
+chronological splitting live in `src/predict/data_preparation.py`.
+`src/predict/predictor_models/linear_predictor.py` contains linear fitting
+and prediction; the tree models also use the shared preparation module.

@@ -140,3 +140,44 @@ a different plant or to guess ambiguous local timestamps during clock changes.
 Tests cover first-run CSV creation, incremental updates, corrected readings,
 missing values, duplicate prevention, date boundaries, wrong-plant protection,
 and preserving a saved CSV when an API request fails.
+
+## Matching historical weather
+
+Every time the collector saves `energy.csv`, it also updates a sibling
+`weather.csv` using `src/collect_data/update_weather.py`. The default files are
+`data/private/weather.csv` and `data/private/weather.metadata.json`.
+The weather location and elevation come from `config.py`. A timezone does not
+identify a plant's geographic location; verify the configured coordinates for
+the plant whose production is being evaluated.
+
+To create or repair weather for an existing energy export without logging into
+Deye or downloading energy again:
+
+```powershell
+python -m src.collect_data.update_weather
+```
+
+The weather file has one row per hour from the first energy interval to the
+last. Its `time` column uses explicit UTC offsets. The interval ending at 13:00
+matches energy readings from 12:00 through 12:55. Radiation values already
+represent the preceding hour, so their timestamps are not shifted. This also
+includes midnight following the last energy day when needed.
+
+The columns follow `config.WEATHER_VARIABLES`: shortwave, direct-normal and
+diffuse radiation (W/m2), temperature (C), wind speed (m/s), cloud cover (%),
+snowfall (cm) and snow depth (m). Open-Meteo's Historical Weather API supplies
+model/reanalysis data; these are not measurements at the shelter or verified
+day-ahead forecasts. See [Open-Meteo's documentation](https://open-meteo.com/en/docs/historical-weather-api).
+The sidecar records the source, coordinates, units, covered hours, update time
+and count of hours with missing weather.
+
+Later runs fetch only missing/incomplete UTC days, including old gaps and
+backfilled energy dates. The latest seven UTC days are refreshed because recent
+weather can be delayed or revised. Downloads are saved a month at a time, and
+timestamps are merged without duplicates. Missing values remain blank and are
+retried next time; a blank response does not erase a saved value.
+
+A weather failure prints a warning and preserves energy downloads and completed
+weather months. Run the weather command again to catch up. The comparison reads
+the cache locally; it does not trigger downloads. It excludes hours lacking the
+weather needed by the models.

@@ -19,11 +19,12 @@ PANEL_AZIMUTH_DEG = 180  # Assumed south-facing
 # Convention: 0=N, 90=E, 180=S, 270=W
 
 
-# PANEL MODEL AND WIRING
-# EXAMPLE VALUES - MODIFY WITH THE REAL VALUES
-# These describe one example panel, not the 62.5 kWp installation.
+# PANEL RESPONSE MODEL
+# Example technology: its weather response is scaled to INSTALLED_CAPACITY_KWP.
+# Replace with the real panel model when known.
 MODULE_DATABASE_NAME = "Canadian_Solar_CS5P_220M___2009_"
 
+# Legacy example wiring, unused by the capacity-based predictor.
 MODULES_PER_STRING = 1
 STRINGS_PER_INVERTER = 1
 
@@ -32,11 +33,12 @@ TEMPERATURE_MODEL = "open_rack_glass_glass"
 
 
 # INVERTER
-INVERTER_AC_LIMIT_KW = 20  # Deye Cloud - Devices - Rated Power
+INVERTER_AC_LIMIT_KW = 20  # per inverter; Deye Cloud - Devices - Rated Power
 NUMBER_OF_INVERTERS = 1
+INVERTER_NOMINAL_EFFICIENCY = 0.96  # PVWatts assumption, not measured Deye efficiency
+INVERTER_STANDBY_W = 0.0  # per inverter; unknown, so standby is not modelled yet
 
-# EXAMPLE MODEL - MODIFY WITH THE REAL MODEL
-# This ABB microinverter does not represent the 20 kW Deye inverter.
+# Legacy example, unused: the predictor now uses the generic PVWatts inverter.
 INVERTER_DATABASE_NAME = "ABB__MICRO_0_25_I_OUTD_US_208__208V_"
 
 
@@ -69,10 +71,15 @@ WEATHER_VARIABLES = [
 
 # DATA FILES
 RAW_DATA_PATH = "data/private/energy.csv"
+WEATHER_DATA_PATH = "data/private/weather.csv"
 OUTPUT_DIR = "outputs"
 
 
 # DATA INTERVALS AND PREDICTION TARGET
+# Source-unit assumption: DeyeCloud integrations map generationPower to watts.
+# Change this once if using an export with different units.
+# https://github.com/heavenknows1978/hass-deyecloud/blob/main/custom_components/deyecloud/sensor.py
+SOURCE_POWER_UNIT = "W"
 SOURCE_INTERVAL_MINUTES = 5
 PREDICTION_INTERVAL = "1h"
 
@@ -93,3 +100,6 @@ VALIDATION_END = "2026-02-28"
 TEST_END = "2026-05-20"
 
 RANDOM_STATE = 42
+
+CLEAN_DATA_PATH = "data/private/energy_clean.csv"
+MAX_EMPTY_VALUES_PER_ROW = 2  # rows with more empty values are removed
