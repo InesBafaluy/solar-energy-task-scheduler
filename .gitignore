@@ -222,3 +222,5 @@ __marimo__/
 # Real plant measurements and metadata stay local.
 data/private/*
 !data/private/.gitkeep
+
+data/sample/tasks_backup.csv
