@@ -1,0 +1,193 @@
+<html><head><meta charset="utf-8"><title>Descriptive analysis</title><style>body { font-family: Arial; max-width: 950px; margin: 30px auto; color: #222; line-height: 1.5 }img { max-width: 100%; margin: 10px 0 }table { border-collapse: collapse; margin: 10px 0 } td, th { border: 1px solid #ccc; padding: 5px 10px }</style></head><body><h1>Refugi de l'Illa : what the energy data tells us</h1><h2>1. The data</h2><p>The monitoring website of the shelter gives one measurement every 5 minutes. After cleaning we have <b>108566 measurements</b>, from 21/01/2025 to 04/05/2026. Each bar below is one day : a full bar means that no measurement is missing that day.</p><img src="01_data_coverage.png"><p>The website gives a power (kW) at one instant. To talk about energy (kWh) we take the mean power of each hour : 1 kW during one hour is 1 kWh. The energy of a day is the sum of its 24 hours. We only keep the days where the 24 hours are measured : <b>395 days</b>.</p><h2>2. Overview of the measurements</h2><p>Half of the measurements are at night, this is why the median production is close to 0. The battery level is in %.</p><table border="1" class="dataframe">
+  <thead>
+    <tr style="text-align: right;">
+      <th></th>
+      <th>generation_kw</th>
+      <th>consumption_kw</th>
+      <th>battery_soc_pct</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <th>count</th>
+      <td>108505.00</td>
+      <td>108566.00</td>
+      <td>108566.00</td>
+    </tr>
+    <tr>
+      <th>mean</th>
+      <td>0.76</td>
+      <td>0.60</td>
+      <td>85.78</td>
+    </tr>
+    <tr>
+      <th>std</th>
+      <td>1.41</td>
+      <td>0.84</td>
+      <td>15.12</td>
+    </tr>
+    <tr>
+      <th>min</th>
+      <td>0.00</td>
+      <td>0.11</td>
+      <td>10.00</td>
+    </tr>
+    <tr>
+      <th>25%</th>
+      <td>0.00</td>
+      <td>0.29</td>
+      <td>80.00</td>
+    </tr>
+    <tr>
+      <th>50%</th>
+      <td>0.00</td>
+      <td>0.38</td>
+      <td>90.00</td>
+    </tr>
+    <tr>
+      <th>75%</th>
+      <td>0.69</td>
+      <td>0.57</td>
+      <td>97.00</td>
+    </tr>
+    <tr>
+      <th>max</th>
+      <td>14.11</td>
+      <td>9.59</td>
+      <td>100.00</td>
+    </tr>
+  </tbody>
+</table><h2>3. How much energy the shelter uses</h2><p>On average the shelter uses <b>14.4 kWh per day</b> (half of the days below 14.9 kWh). The quietest day used 3.6 kWh and the busiest one 33.2 kWh. 33 days are below 6 kWh : the shelter was probably closed, only the base consumption was left.</p><img src="02_consumption_per_day.png"><h2>4. Seasons</h2><p>We compare means per day, because some seasons appear twice in the data and others only once. The shelter uses the most energy in <b>Summer</b> (19.1 kWh per day) and the least in <b>Spring</b> (11.5 kWh per day). A day "in deficit" is a day where the shelter used more than the panels produced : the battery or the generator filled the gap.</p><table border="1" class="dataframe">
+  <thead>
+    <tr style="text-align: right;">
+      <th></th>
+      <th>consumption (kWh/day)</th>
+      <th>production (kWh/day)</th>
+      <th>days in deficit (%)</th>
+      <th>number of days</th>
+    </tr>
+    <tr>
+      <th>season</th>
+      <th></th>
+      <th></th>
+      <th></th>
+      <th></th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <th>Winter</th>
+      <td>14.6</td>
+      <td>18.0</td>
+      <td>23.1</td>
+      <td>121</td>
+    </tr>
+    <tr>
+      <th>Spring</th>
+      <td>11.5</td>
+      <td>15.1</td>
+      <td>11.2</td>
+      <td>98</td>
+    </tr>
+    <tr>
+      <th>Summer</th>
+      <td>19.1</td>
+      <td>22.5</td>
+      <td>22.5</td>
+      <td>89</td>
+    </tr>
+    <tr>
+      <th>Autumn</th>
+      <td>12.6</td>
+      <td>16.5</td>
+      <td>11.5</td>
+      <td>87</td>
+    </tr>
+  </tbody>
+</table><h2>5. Month by month</h2><p>The lowest month is <b>2025-05</b> with 4.8 kWh per day. When the consumption falls, the production falls too. The grid columns of the file are empty, so the shelter is most likely not connected to the grid : when the battery is full and nobody uses electricity, the panels stop. The production we measure is the production that was used, not all the sun that was available.</p><img src="03_month_by_month.png"><h2>6. Weekdays and weekends</h2><p>On average the shelter uses 14.0 kWh on a weekday and 15.4 kWh on a weekend day (weekend = True in the table).</p><table border="1" class="dataframe">
+  <thead>
+    <tr style="text-align: right;">
+      <th></th>
+      <th></th>
+      <th>consumption (kWh/day)</th>
+    </tr>
+    <tr>
+      <th>season</th>
+      <th>weekend</th>
+      <th></th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <th rowspan="2" valign="top">Autumn</th>
+      <th>False</th>
+      <td>12.2</td>
+    </tr>
+    <tr>
+      <th>True</th>
+      <td>13.6</td>
+    </tr>
+    <tr>
+      <th rowspan="2" valign="top">Spring</th>
+      <th>False</th>
+      <td>11.3</td>
+    </tr>
+    <tr>
+      <th>True</th>
+      <td>12.1</td>
+    </tr>
+    <tr>
+      <th rowspan="2" valign="top">Summer</th>
+      <th>False</th>
+      <td>18.5</td>
+    </tr>
+    <tr>
+      <th>True</th>
+      <td>20.5</td>
+    </tr>
+    <tr>
+      <th rowspan="2" valign="top">Winter</th>
+      <th>False</th>
+      <td>14.5</td>
+    </tr>
+    <tr>
+      <th>True</th>
+      <td>14.9</td>
+    </tr>
+  </tbody>
+</table><h2>7. The average day</h2><p>This is the most useful result for the task planning. The panels give more energy than the shelter uses during these hours :</p><ul><li>Winter : from 9h to 17h</li><li>Spring : from 9h to 18h</li><li>Summer : from 9h to 19h</li><li>Autumn : from 9h to 18h</li></ul><p>The consumption has peaks at meal times (morning, midday and around 20h). The evening peak comes when there is no sun anymore, so it is taken from the battery. The tasks that can wait (washing machine, dishwasher, water pump...) should be done in the sunny hours.</p><img src="04_average_day_production.png"><img src="05_average_day_consumption.png"><h2>8. Battery</h2><p>The battery is below 20 % during <b>0.3 % of the time</b>. It is at its lowest around 9h, after the night, and it is full again in the afternoon. Levels in % :</p><table border="1" class="dataframe">
+  <thead>
+    <tr style="text-align: right;">
+      <th></th>
+      <th>mean level</th>
+      <th>lowest of the day (mean)</th>
+    </tr>
+    <tr>
+      <th>season</th>
+      <th></th>
+      <th></th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <th>Winter</th>
+      <td>83.9</td>
+      <td>74.9</td>
+    </tr>
+    <tr>
+      <th>Spring</th>
+      <td>92.5</td>
+      <td>85.7</td>
+    </tr>
+    <tr>
+      <th>Summer</th>
+      <td>76.1</td>
+      <td>67.1</td>
+    </tr>
+    <tr>
+      <th>Autumn</th>
+      <td>89.7</td>
+      <td>81.4</td>
+    </tr>
+  </tbody>
+</table><img src="06_battery_level.png"><h2>9. In short</h2><p>On average the panels produce 18.0 kWh per day and the shelter uses 14.4 kWh. So there is enough energy on average, but the solar energy comes in the middle of the day while the biggest needs are in the evening. This is why the project plans the tasks in the sunny hours.</p></body></html>
