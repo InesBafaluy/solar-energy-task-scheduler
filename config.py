@@ -100,3 +100,6 @@ VALIDATION_END = "2026-02-28"
 TEST_END = "2026-05-20"
 
 RANDOM_STATE = 42
+
+CLEAN_DATA_PATH = "data/private/energy_clean.csv"
+MAX_EMPTY_VALUES_PER_ROW = 2  # rows with more empty values are removed
