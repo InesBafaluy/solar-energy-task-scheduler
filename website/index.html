@@ -1,0 +1,622 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Energy agenda · Refugi de l'Illa</title>
+<!--
+  Energy agenda of the Refugi de l'Illa
+  -------------------------------------
+  A one-file website for the keeper: which task to do at what time, so that the tasks use
+  solar energy instead of the battery or the generator.
+
+  DATA   It reads the files written by the scheduler of the project, in the outputs/ folder:
+           outputs/agenda_<day>.csv   one row per task (start, end, power, energy, priority, forced)
+           outputs/hourly_<day>.csv   one row per hour (solar, essential needs, generator, tasks, battery)
+         It reads them again every few minutes: when the scheduler writes new files, the site updates
+         by itself, without reloading the page.
+
+  RUN    Run website/run_website.py (in VS Code: open it, then "Run Python File").
+         It starts a small web server for this computer only, writes site_config.js from config.py
+         and opens the site in the web browser. Keep its terminal open while the site is used.
+         (Browsers do not let a page read files directly from the disk: this is why a server is needed.)
+         Online: publish the repository with GitHub Pages; the site updates when new outputs are pushed.
+
+  EDIT   Everything that can be changed is in SETTINGS, at the top of the script below.
+-->
+<style>
+  :root {
+    --navy: #1f3a5f; --text: #1f2933; --muted: #52606d; --line: #e4e7eb; --bg: #f4f6f8;
+    --good: #2e7d32; --small: #a5d6a7; --battery: #dfe6ec; --generator: #ef9a9a;
+    --task: #1f6fb2; --mandatory: #6a1b9a; --now: #d32f2f;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: Arial, Helvetica, sans-serif; background: var(--bg); color: var(--text); }
+  header { background: var(--navy); color: white; padding: 16px 32px; }
+  .header-top { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 8px; }
+  header h1 { margin: 0; font-size: 24px; }
+  .clock { font-size: 26px; font-weight: bold; letter-spacing: 1px; }
+  .status-line { color: #d6e2f0; font-size: 14px; margin-top: 6px; }
+  .tabs { display: flex; gap: 8px; margin-top: 14px; }
+  .tab { background: transparent; color: white; border: 1px solid #6b85a6; border-radius: 6px;
+         padding: 7px 16px; font-size: 15px; cursor: pointer; }
+  .tab.active { background: white; color: var(--navy); font-weight: bold; }
+  main { max-width: 1180px; margin: 0 auto; padding: 22px 32px 48px 32px; }
+  h2 { font-size: 19px; margin: 30px 0 10px 0; }
+  .note { color: var(--muted); font-size: 14px; margin: 4px 0 10px 0; }
+  .panel { background: white; border-radius: 8px; padding: 16px 20px; box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+  .message { background: #fff8e1; border-left: 6px solid #f9a825; padding: 16px 20px; border-radius: 6px; }
+  .message code { background: #f1f1f1; padding: 2px 6px; border-radius: 4px; }
+
+  /* "Now" block */
+  .now-grid { display: grid; grid-template-columns: 1.2fr 1fr 1fr; gap: 14px; }
+  .now-box { border-radius: 8px; padding: 16px 18px; background: white; box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+  .now-box .label { font-size: 13px; text-transform: uppercase; letter-spacing: .5px; color: var(--muted); }
+  .now-box .big { font-size: 21px; font-weight: bold; margin-top: 6px; }
+  .now-box .small-text { font-size: 14px; color: var(--muted); margin-top: 6px; }
+  .now-box.good { background: var(--good); color: white; } .now-box.good .label, .now-box.good .small-text { color: #e8f5e9; }
+  .now-box.small { background: var(--small); } .now-box.battery { background: var(--battery); }
+  .now-box.generator { background: var(--generator); }
+
+  .best-window { margin-top: 14px; background: #e8f5e9; border: 1px solid #a5d6a7; color: #1b5e20;
+                 border-radius: 8px; padding: 12px 18px; font-size: 16px; }
+  .best-window.none { background: #efebe9; border-color: #bcaaa4; color: #4e342e; }
+
+  /* Key figures */
+  .cards { display: flex; gap: 14px; flex-wrap: wrap; }
+  .card { flex: 1; min-width: 170px; background: white; border-radius: 8px; padding: 14px 18px;
+          box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+  .card .label { font-size: 14px; color: var(--muted); }
+  .card .value { font-size: 25px; font-weight: bold; margin-top: 4px; }
+  .card.alert { border-left: 6px solid #c62828; }
+
+  /* Hour strip */
+  .hours { display: flex; gap: 3px; }
+  .hour { flex: 1; text-align: center; border-radius: 4px; padding: 8px 0; font-size: 13px; border: 2px solid transparent; }
+  .hour b { display: block; font-size: 12px; margin-bottom: 4px; }
+  .hour.current { border-color: var(--now); }
+  .good { background: var(--good); color: white; } .small { background: var(--small); color: #1b5e20; }
+  .battery { background: var(--battery); color: #3e4c59; } .generator { background: var(--generator); color: #7f1d1d; }
+  .legend { display: flex; gap: 18px; flex-wrap: wrap; font-size: 14px; margin-top: 10px; }
+  .legend i { display: inline-block; width: 14px; height: 14px; border-radius: 3px; margin-right: 6px; vertical-align: middle; }
+
+  /* Agenda timeline */
+  .row { display: flex; align-items: center; margin: 6px 0; }
+  .task-name { width: 300px; font-size: 14px; padding-right: 10px; }
+  .track { position: relative; flex: 1; height: 26px; background: #eef2f5; border-radius: 4px; }
+  .track.axis { background: none; height: 18px; }
+  .tick { position: absolute; font-size: 12px; color: var(--muted); transform: translateX(-50%); }
+  .bar { position: absolute; top: 2px; height: 22px; border-radius: 4px; background: var(--task); }
+  .bar.mandatory { background: var(--mandatory); }
+  .bar.done { opacity: .3; }
+  .bar-label { position: absolute; top: 4px; font-size: 12px; color: #3e4c59; white-space: nowrap; padding: 0 6px; }
+  .timeline-body { position: relative; }
+  .now-line { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--now); pointer-events: none; }
+  .now-line span { position: absolute; top: -18px; left: -14px; font-size: 11px; color: var(--now); font-weight: bold; }
+  .row.done .task-name { color: #9aa5b1; text-decoration: line-through; }
+
+  /* Tables */
+  table { width: 100%; border-collapse: collapse; background: white; border-radius: 8px; overflow: hidden;
+          box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+  th { background: var(--navy); color: white; text-align: left; padding: 10px; font-size: 14px; }
+  td { padding: 10px; border-bottom: 1px solid var(--line); font-size: 14px; }
+  td.num { white-space: nowrap; }
+  tr.done td { color: #9aa5b1; text-decoration: line-through; }
+  tr.running td { background: #e3f2fd; }
+  tr.not-planned td { background: #fff5f5; }
+  .badge { border-radius: 10px; padding: 2px 8px; font-size: 12px; color: white; margin-left: 6px; text-decoration: none; display: inline-block; }
+  .badge.mandatory { background: var(--mandatory); } .badge.running { background: var(--task); }
+  input[type=checkbox] { width: 18px; height: 18px; cursor: pointer; }
+
+  /* Charts */
+  .charts { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .chart { background: white; border-radius: 8px; padding: 10px 14px; box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+  .chart h3 { font-size: 15px; margin: 4px 0 6px 0; }
+  .chart svg { width: 100%; height: auto; }
+  .chart-legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--muted); }
+  .chart-legend i { display: inline-block; width: 12px; height: 12px; margin-right: 5px; vertical-align: middle; }
+
+  footer { color: #7b8794; font-size: 13px; margin-top: 36px; line-height: 1.5; }
+  @media (max-width: 900px) { .now-grid, .charts { grid-template-columns: 1fr; } .task-name { width: 160px; } }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="header-top">
+    <h1 id="title">Energy agenda</h1>
+    <div class="clock" id="clock">--:--</div>
+  </div>
+  <div class="status-line" id="status-line">Loading the data…</div>
+  <div class="tabs" id="tabs"></div>
+</header>
+
+<main id="content"></main>
+
+<script src="site_config.js"></script>  <!-- written by run_website.py from config.py -->
+<script>
+// =====================================================================================
+// SETTINGS: everything that can be changed is here
+// =====================================================================================
+const SETTINGS = {
+  shelterName: "Refugi de l'Illa",
+  dataFolder: '../outputs/',              // folder of the scheduler files, seen from website/
+  days: [                                  // one tab per agenda file: outputs/agenda_<id>.csv and hourly_<id>.csv
+    { id: 'sunny',  label: 'Sunny day' },
+    { id: 'cloudy', label: 'Cloudy day' },
+  ],
+  refreshMinutes: 5,                       // read the data files again every 5 minutes
+  goodSurplusKw: 1.0,                      // at least 1 kW of sun above the essential needs = good time for tasks
+  timelineStartHour: 6,                    // the agenda timeline goes from 6:00 ...
+  timelineEndHour: 22,                     // ... to 22:00
+};
+if (typeof SITE_CONFIG !== 'undefined') Object.assign(SETTINGS, SITE_CONFIG);   // same values as config.py
+const PRIORITY_LABELS = { 5: 'very high', 4: 'high', 3: 'medium', 2: 'low', 1: 'very low' };  // 5 = most important
+
+// =====================================================================================
+// STATE OF THE PAGE
+// =====================================================================================
+const state = {
+  dayId: SETTINGS.days.length ? SETTINGS.days[0].id : '',   // tab shown
+  agenda: [],                   // rows of agenda_<day>.csv
+  hourly: [],                   // rows of hourly_<day>.csv
+  dataTime: null,               // when the scheduler last wrote the files
+  lastCheck: null,              // when the site last read them
+  error: null,                  // message shown if the files cannot be read
+};
+
+// =====================================================================================
+// SMALL HELPERS
+// =====================================================================================
+function escapeHtml(text) {
+  return String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+                     .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+const pad = n => String(n).padStart(2, '0');
+const hourText = h => pad(h) + ':00';
+const oneDecimal = x => (Math.round(x * 10) / 10).toFixed(1);
+function toMinutes(text) {                          // '09:30' -> 570
+  const [h, m] = text.split(':').map(Number);
+  return h * 60 + m;
+}
+function durationText(minutes) {                    // 95 -> '1 h 35 min'
+  const h = Math.floor(minutes / 60), m = minutes % 60;
+  if (h === 0) return m + ' min';
+  return h + ' h' + (m ? ' ' + pad(m) + ' min' : '');
+}
+// Demo mode: add ?time=11:30 to the address to see the page as at 11:30 (useful for a presentation).
+const DEMO_TIME = new URLSearchParams(location.search).get('time');
+function nowMinutes() {
+  if (DEMO_TIME && /^\d{1,2}:\d{2}$/.test(DEMO_TIME)) return toMinutes(DEMO_TIME.padStart(5, '0'));
+  const d = new Date();
+  return d.getHours() * 60 + d.getMinutes();
+}
+function formatDateTime(date) {
+  return pad(date.getDate()) + '/' + pad(date.getMonth() + 1) + '/' + date.getFullYear()
+         + ' ' + pad(date.getHours()) + ':' + pad(date.getMinutes());
+}
+function sum(rows, key) { return rows.reduce((total, row) => total + row[key], 0); }
+
+// Read a CSV text into a list of objects. Handles quoted fields ("a, b").
+function parseCsv(text) {
+  const lines = [];
+  let field = '', row = [], quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (quoted) {
+      if (c === '"' && text[i + 1] === '"') { field += '"'; i++; }
+      else if (c === '"') quoted = false;
+      else field += c;
+    } else if (c === '"') quoted = true;
+    else if (c === ',') { row.push(field); field = ''; }
+    else if (c === '\n' || c === '\r') {
+      if (c === '\r' && text[i + 1] === '\n') i++;
+      row.push(field); field = '';
+      if (row.some(v => v !== '')) lines.push(row);
+      row = [];
+    } else field += c;
+  }
+  row.push(field);
+  if (row.some(v => v !== '')) lines.push(row);
+  const header = lines[0].map(h => h.trim());
+  return lines.slice(1).map(values => {
+    const obj = {};
+    header.forEach((name, k) => { obj[name] = (values[k] ?? '').trim(); });
+    return obj;
+  });
+}
+
+// =====================================================================================
+// LOADING THE DATA
+// =====================================================================================
+async function fetchCsv(fileName) {
+  const response = await fetch(SETTINGS.dataFolder + fileName, { cache: 'no-store' });   // always the latest file
+  if (!response.ok) throw new Error(fileName + ' not found (' + response.status + ')');
+  const modified = response.headers.get('Last-Modified');
+  return { rows: parseCsv(await response.text()), modified: modified ? new Date(modified) : null };
+}
+
+async function loadDay() {
+  const dayId = state.dayId;
+  try {
+    const [agendaFile, hourlyFile] = await Promise.all([
+      fetchCsv('agenda_' + dayId + '.csv'), fetchCsv('hourly_' + dayId + '.csv')]);
+    if (dayId !== state.dayId) return;                  // the user changed tab while loading
+
+    state.agenda = agendaFile.rows.map(r => ({
+      id: r.task_id, name: r.name, priority: Number(r.priority),
+      start: r.start || null, end: r.end || null,
+      powerKw: Number(r.power_kw), energyKwh: Number(r.energy_kwh),
+      forced: String(r.forced).toLowerCase() === 'true',
+    }));
+    state.hourly = hourlyFile.rows.map(r => {
+      const row = {
+        hour: Number(r.hour), pvKw: Number(r.pv_kw), baseKw: Number(r.base_kw),
+        gensetKw: Number(r.genset_kw), tasksKwh: Number(r.tasks_kwh), socKwh: Number(r.soc_kwh),
+      };
+      row.spareKw = row.pvKw - row.baseKw;               // solar power left for the tasks
+      row.status = row.gensetKw > 0 ? 'generator'
+                 : row.spareKw >= SETTINGS.goodSurplusKw ? 'good'
+                 : row.spareKw > 0 ? 'small' : 'battery';
+      return row;
+    }).sort((a, b) => a.hour - b.hour);
+
+    const times = [agendaFile.modified, hourlyFile.modified].filter(Boolean);
+    state.dataTime = times.length ? new Date(Math.max(...times)) : null;
+    state.error = null;
+  } catch (err) {
+    state.error = err;
+  }
+  state.lastCheck = new Date();
+  render();
+}
+
+// =====================================================================================
+// "DONE" TICKS, kept in this browser for today
+// =====================================================================================
+function doneKey() {
+  const d = new Date();
+  return 'energy-agenda-done-' + state.dayId + '-' + d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+}
+function getDone() {
+  try { return JSON.parse(localStorage.getItem(doneKey()) || '[]'); } catch (e) { return []; }
+}
+function toggleDone(taskId) {
+  const done = getDone();
+  const next = done.includes(taskId) ? done.filter(id => id !== taskId) : done.concat(taskId);
+  try { localStorage.setItem(doneKey(), JSON.stringify(next)); } catch (e) { /* storage not available */ }
+  render();
+}
+
+// =====================================================================================
+// PIECES OF THE PAGE
+// =====================================================================================
+function plannedTasks() {
+  return state.agenda.filter(t => t.start && t.end)
+                     .sort((a, b) => toMinutes(a.start) - toMinutes(b.start) || b.priority - a.priority);
+}
+function notPlannedTasks() {
+  return state.agenda.filter(t => !(t.start && t.end)).sort((a, b) => b.priority - a.priority);
+}
+
+function bestWindowText() {
+  const good = state.hourly.filter(h => h.status === 'good').map(h => h.hour);
+  if (good.length === 0) return '';
+  const windows = [];
+  let first = good[0], previous = good[0];
+  for (const hour of good.slice(1)) {
+    if (hour !== previous + 1) { windows.push(hourText(first) + ' – ' + hourText(previous + 1)); first = hour; }
+    previous = hour;
+  }
+  windows.push(hourText(first) + ' – ' + hourText(previous + 1));
+  return windows.join(' and ');
+}
+
+const STATUS_TEXT = {
+  good: 'Good time for energy-hungry tasks',
+  small: 'A little sun left: only small tasks',
+  battery: 'The battery supplies the shelter',
+  generator: 'The generator is running',
+};
+
+function htmlNow() {
+  const now = nowMinutes();
+  const hourRow = state.hourly.find(h => h.hour === Math.floor(now / 60));
+  const planned = plannedTasks(), done = getDone();
+  const running = planned.filter(t => toMinutes(t.start) <= now && now < toMinutes(t.end));
+  const next = planned.find(t => toMinutes(t.start) > now && !done.includes(t.id));
+
+  let energyBox = '<div class="now-box"><div class="label">Energy now</div><div class="big">No data for this hour</div></div>';
+  if (hourRow) {
+    const sign = hourRow.spareKw > 0 ? '+' : '';
+    energyBox = '<div class="now-box ' + hourRow.status + '"><div class="label">Energy now · ' + hourText(hourRow.hour) + '</div>'
+      + '<div class="big">' + STATUS_TEXT[hourRow.status] + '</div>'
+      + '<div class="small-text">' + sign + oneDecimal(hourRow.spareKw) + ' kW of sun after the essential needs · battery '
+      + oneDecimal(hourRow.socKwh) + ' kWh</div></div>';
+  }
+  const runningBox = '<div class="now-box"><div class="label">Planned now</div>'
+    + (running.length
+        ? running.map(t => '<div class="big">' + escapeHtml(t.name) + '</div><div class="small-text">until ' + t.end
+                           + ' · ' + oneDecimal(t.powerKw) + ' kW</div>').join('')
+        : '<div class="big">Nothing planned</div><div class="small-text">Free time for the batteries</div>')
+    + '</div>';
+  const nextBox = '<div class="now-box"><div class="label">Next task</div>'
+    + (next
+        ? '<div class="big">' + escapeHtml(next.name) + '</div><div class="small-text">at ' + next.start + ' · in '
+          + durationText(toMinutes(next.start) - now) + '</div>'
+        : '<div class="big">No more tasks today</div>')
+    + '</div>';
+
+  const bestWindow = bestWindowText();
+  const banner = bestWindow
+    ? '<div class="best-window">Best time for energy-hungry tasks: <b>' + bestWindow + '</b> · the sun then gives at least '
+      + SETTINGS.goodSurplusKw + ' kW more than the essential needs.</div>'
+    : '<div class="best-window none">No solar surplus expected: do only the essential tasks and keep the battery for the evening.</div>';
+  return '<div class="now-grid">' + energyBox + runningBox + nextBox + '</div>' + banner;
+}
+
+function htmlCards() {
+  const planned = plannedTasks();
+  const lowest = state.hourly.reduce((low, h) => (h.socKwh < low.socKwh ? h : low), state.hourly[0]);
+  const generatorKwh = sum(state.hourly, 'gensetKw');          // kW during one hour = kWh
+  const card = (label, value, alert) => '<div class="card' + (alert ? ' alert' : '') + '"><div class="label">'
+    + label + '</div><div class="value">' + value + '</div></div>';
+  return '<div class="cards">'
+    + card('Solar production expected', oneDecimal(sum(state.hourly, 'pvKw')) + ' kWh')
+    + card('Essential consumption', oneDecimal(sum(state.hourly, 'baseKw')) + ' kWh')
+    + card('Tasks planned (' + oneDecimal(sum(planned, 'energyKwh')) + ' kWh)', planned.length + ' of ' + state.agenda.length)
+    + card('Generator', oneDecimal(generatorKwh) + ' kWh', generatorKwh > 0)
+    + card('Lowest battery level (at ' + hourText(lowest.hour) + ')', oneDecimal(lowest.socKwh) + ' kWh')
+    + '</div>';
+}
+
+function htmlHourStrip() {
+  const currentHour = Math.floor(nowMinutes() / 60);
+  const boxes = state.hourly.map(h =>
+    '<div class="hour ' + h.status + (h.hour === currentHour ? ' current' : '') + '" title="' + STATUS_TEXT[h.status]
+    + '"><b>' + h.hour + 'h</b>' + (h.spareKw > 0 ? '+' : '') + oneDecimal(h.spareKw) + '</div>').join('');
+  return '<div class="hours">' + boxes + '</div><div class="legend">'
+    + '<span><i class="good"></i>good time for tasks</span><span><i class="small"></i>a little sun left</span>'
+    + '<span><i class="battery"></i>the battery supplies the shelter</span>'
+    + '<span><i class="generator"></i>the generator is running</span>'
+    + '<span><i style="border:2px solid var(--now)"></i>current hour</span></div>';
+}
+
+function percentOfTimeline(minutes) {
+  const start = SETTINGS.timelineStartHour * 60, length = (SETTINGS.timelineEndHour - SETTINGS.timelineStartHour) * 60;
+  return Math.min(Math.max((minutes - start) / length * 100, 0), 100);
+}
+
+function htmlTimeline() {
+  const planned = plannedTasks(), done = getDone();
+  if (planned.length === 0) return '<p class="note">No task is planned for this day.</p>';
+  let ticks = '';
+  for (let h = SETTINGS.timelineStartHour; h <= SETTINGS.timelineEndHour; h += 2) {
+    ticks += '<span class="tick" style="left:' + percentOfTimeline(h * 60) + '%">' + hourText(h) + '</span>';
+  }
+  const rows = planned.map(t => {
+    const left = percentOfTimeline(toMinutes(t.start)), right = percentOfTimeline(toMinutes(t.end));
+    const isDone = done.includes(t.id);
+    const label = right <= 80
+      ? '<span class="bar-label" style="left:' + right + '%">' + t.start + ' – ' + t.end + '</span>'
+      : '<span class="bar-label" style="right:' + (100 - left) + '%">' + t.start + ' – ' + t.end + '</span>';
+    return '<div class="row' + (isDone ? ' done' : '') + '"><div class="task-name">' + escapeHtml(t.name) + '</div>'
+      + '<div class="track"><div class="bar' + (t.forced ? ' mandatory' : '') + (isDone ? ' done' : '')
+      + '" style="left:' + left + '%;width:' + (right - left) + '%"></div>' + label + '</div></div>';
+  }).join('');
+
+  const now = nowMinutes();
+  const inRange = now >= SETTINGS.timelineStartHour * 60 && now <= SETTINGS.timelineEndHour * 60;
+  const nowLine = inRange
+    ? '<div class="row" style="position:absolute;inset:0;margin:0;pointer-events:none"><div class="task-name"></div>'
+      + '<div style="position:relative;flex:1;height:100%"><div class="now-line" style="left:' + percentOfTimeline(now)
+      + '%"><span>now</span></div></div></div>'
+    : '';
+  return '<div class="panel"><div class="row"><div class="task-name"></div><div class="track axis">' + ticks + '</div></div>'
+    + '<div class="timeline-body">' + rows + nowLine + '</div></div>';
+}
+
+function htmlAgendaTable() {
+  const planned = plannedTasks(), done = getDone(), now = nowMinutes();
+  if (planned.length === 0) return '';
+  const rows = planned.map(t => {
+    const isDone = done.includes(t.id);
+    const isRunning = !isDone && toMinutes(t.start) <= now && now < toMinutes(t.end);
+    return '<tr class="' + (isDone ? 'done' : isRunning ? 'running' : '') + '">'
+      + '<td><input type="checkbox" ' + (isDone ? 'checked' : '') + ' onchange="toggleDone(\'' + escapeHtml(t.id) + '\')"></td>'
+      + '<td class="num"><b>' + t.start + ' – ' + t.end + '</b></td>'
+      + '<td>' + escapeHtml(t.name) + (t.forced ? '<span class="badge mandatory">mandatory</span>' : '')
+      + (isRunning ? '<span class="badge running">now</span>' : '') + '</td>'
+      + '<td>' + (PRIORITY_LABELS[t.priority] || t.priority) + '</td>'
+      + '<td class="num">' + oneDecimal(t.powerKw) + ' kW</td><td class="num">' + oneDecimal(t.energyKwh) + ' kWh</td></tr>';
+  }).join('');
+  return '<br><table><tr><th>Done</th><th>Time</th><th>Task</th><th>Priority</th><th>Power</th><th>Energy</th></tr>'
+    + rows + '</table>';
+}
+
+function htmlNotPlanned() {
+  const tasks = notPlannedTasks();
+  if (tasks.length === 0) return '<p class="note">All the tasks fit in the day.</p>';
+  const rows = tasks.map(t => '<tr class="not-planned"><td>' + escapeHtml(t.name) + '</td>'
+    + '<td>' + (PRIORITY_LABELS[t.priority] || t.priority) + '</td>'
+    + '<td class="num">' + oneDecimal(t.powerKw) + ' kW</td><td class="num">' + oneDecimal(t.energyKwh) + ' kWh</td>'
+    + '<td>' + (t.priority >= 4 ? 'Important: decide today if it runs on the battery or the generator.'
+                                : 'Move it to a sunnier day.') + '</td></tr>').join('');
+  return '<p class="note">Not enough solar energy in their time window. Most important first.</p>'
+    + '<table><tr><th>Task</th><th>Priority</th><th>Power</th><th>Energy</th><th>What to do</th></tr>' + rows + '</table>';
+}
+
+// ---- Charts drawn in SVG (no external library, works without internet) ----
+function niceStep(maxValue) {
+  const raw = maxValue / 5, power = Math.pow(10, Math.floor(Math.log10(raw || 1)));
+  const n = raw / power;
+  return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 5 ? 5 : 10) * power;
+}
+function chartFrame(width, height, margin, maxY, unit) {
+  const plotH = height - margin.top - margin.bottom, step = niceStep(maxY);
+  let svg = '';
+  for (let v = 0; v <= maxY + 1e-9; v += step) {
+    const y = margin.top + plotH - v / maxY * plotH;
+    svg += '<line x1="' + margin.left + '" x2="' + (width - margin.right) + '" y1="' + y + '" y2="' + y
+         + '" stroke="#e4e7eb"/><text x="' + (margin.left - 6) + '" y="' + (y + 4)
+         + '" font-size="11" text-anchor="end" fill="#52606d">' + (Math.round(v * 10) / 10) + '</text>';
+  }
+  svg += '<text x="12" y="' + (margin.top - 8) + '" font-size="11" fill="#52606d">' + unit + '</text>';
+  return svg;
+}
+function hourAxis(width, height, margin, xOf) {
+  let svg = '';
+  for (let h = 0; h < 24; h += 2) {
+    svg += '<text x="' + xOf(h) + '" y="' + (height - margin.bottom + 16) + '" font-size="11" text-anchor="middle" fill="#52606d">'
+         + h + 'h</text>';
+  }
+  return svg;
+}
+function nowMarker(xOf, top, bottom) {
+  const x = xOf(nowMinutes() / 60 - 0.5);
+  return '<line x1="' + x + '" x2="' + x + '" y1="' + top + '" y2="' + bottom + '" stroke="#d32f2f" stroke-width="1.5" stroke-dasharray="4 3"/>';
+}
+
+function svgEnergyChart() {
+  const W = 560, H = 270, M = { top: 24, right: 14, bottom: 28, left: 40 };
+  const hours = state.hourly;
+  const maxY = Math.max(1, ...hours.map(h => Math.max(h.pvKw + h.gensetKw, h.baseKw + h.tasksKwh))) * 1.1;
+  const slot = (W - M.left - M.right) / 24, xOf = h => M.left + (h + 0.5) * slot;
+  const yOf = v => M.top + (H - M.top - M.bottom) * (1 - v / maxY);
+  let svg = chartFrame(W, H, M, maxY, 'kW') + hourAxis(W, H, M, xOf);
+  hours.forEach(h => {
+    const x = xOf(h.hour) - slot * 0.35, w = slot * 0.7;
+    svg += '<rect x="' + x + '" y="' + yOf(h.pvKw) + '" width="' + w + '" height="' + (yOf(0) - yOf(h.pvKw))
+         + '" fill="#f9c74f"><title>' + h.hour + 'h · solar ' + oneDecimal(h.pvKw) + ' kW</title></rect>';
+    if (h.gensetKw > 0) {
+      svg += '<rect x="' + x + '" y="' + yOf(h.pvKw + h.gensetKw) + '" width="' + w + '" height="' + (yOf(h.pvKw) - yOf(h.pvKw + h.gensetKw))
+           + '" fill="#ef9a9a"><title>' + h.hour + 'h · generator ' + oneDecimal(h.gensetKw) + ' kW</title></rect>';
+    }
+  });
+  const line = (valueOf, color, dash) => '<polyline fill="none" stroke="' + color + '" stroke-width="2.2"' + (dash ? ' stroke-dasharray="6 4"' : '')
+    + ' points="' + hours.map(h => xOf(h.hour) + ',' + yOf(valueOf(h))).join(' ') + '"/>';
+  svg += line(h => h.baseKw, '#ef6c00', false) + line(h => h.baseKw + h.tasksKwh, '#1f6fb2', true);
+  svg += nowMarker(xOf, M.top, H - M.bottom);
+  return '<div class="chart"><h3>Production and consumption, hour by hour</h3>'
+    + '<svg viewBox="0 0 ' + W + ' ' + H + '">' + svg + '</svg>'
+    + '<div class="chart-legend"><span><i style="background:#f9c74f"></i>solar production</span>'
+    + '<span><i style="background:#ef9a9a"></i>generator</span><span><i style="background:#ef6c00;height:3px"></i>essential needs</span>'
+    + '<span><i style="background:#1f6fb2;height:3px"></i>with the planned tasks</span></div></div>';
+}
+
+function svgBatteryChart() {
+  const W = 560, H = 270, M = { top: 24, right: 14, bottom: 28, left: 40 };
+  const hours = state.hourly;
+  const maxY = Math.max(1, ...hours.map(h => h.socKwh)) * 1.15;
+  const slot = (W - M.left - M.right) / 24, xOf = h => M.left + (h + 0.5) * slot;
+  const yOf = v => M.top + (H - M.top - M.bottom) * (1 - v / maxY);
+  let svg = chartFrame(W, H, M, maxY, 'kWh') + hourAxis(W, H, M, xOf);
+  const points = hours.map(h => xOf(h.hour) + ',' + yOf(h.socKwh));
+  svg += '<polygon fill="#c8e6c9" opacity=".6" points="' + xOf(hours[0].hour) + ',' + yOf(0) + ' ' + points.join(' ') + ' '
+       + xOf(hours[hours.length - 1].hour) + ',' + yOf(0) + '"/>';
+  svg += '<polyline fill="none" stroke="#2e7d32" stroke-width="2.2" points="' + points.join(' ') + '"/>';
+  hours.forEach(h => {
+    svg += '<circle cx="' + xOf(h.hour) + '" cy="' + yOf(h.socKwh) + '" r="3" fill="#2e7d32"><title>' + h.hour + 'h · '
+         + oneDecimal(h.socKwh) + ' kWh</title></circle>';
+  });
+  svg += nowMarker(xOf, M.top, H - M.bottom);
+  return '<div class="chart"><h3>Energy stored in the battery (end of each hour)</h3>'
+    + '<svg viewBox="0 0 ' + W + ' ' + H + '">' + svg + '</svg>'
+    + '<div class="chart-legend"><span><i style="background:#d32f2f;height:2px"></i>now</span></div></div>';
+}
+
+// =====================================================================================
+// DRAWING THE WHOLE PAGE
+// =====================================================================================
+function renderTabs() {
+  document.getElementById('tabs').innerHTML = SETTINGS.days.map(d =>
+    '<button class="tab' + (d.id === state.dayId ? ' active' : '') + '" onclick="selectDay(\'' + d.id + '\')">'
+    + escapeHtml(d.label) + '</button>').join('');
+}
+
+function renderStatus() {
+  const parts = [];
+  if (state.dataTime) parts.push('Agenda computed on ' + formatDateTime(state.dataTime));
+  if (state.lastCheck) parts.push('last check ' + pad(state.lastCheck.getHours()) + ':' + pad(state.lastCheck.getMinutes()));
+  parts.push('updates automatically every ' + SETTINGS.refreshMinutes + ' min');
+  document.getElementById('status-line').textContent = parts.join(' · ');
+  const now = nowMinutes();
+  document.getElementById('clock').textContent = pad(Math.floor(now / 60)) + ':' + pad(now % 60) + (DEMO_TIME ? ' (demo)' : '');
+}
+
+function render() {
+  document.getElementById('title').textContent = SETTINGS.shelterName + ' · Energy agenda';
+  renderTabs();
+  renderStatus();
+  const content = document.getElementById('content');
+
+  if (state.error) {
+    const fromDisk = location.protocol === 'file:';
+    content.innerHTML = '<div class="message"><b>' + (fromDisk ? 'The site must be opened through a web server.'
+        : 'No data for this day yet.') + '</b><p>'
+      + (fromDisk
+          ? 'Run <code>website/run_website.py</code> (in VS Code: open it, then Run Python File). '
+            + 'It starts the site and opens it at the right address.'
+          : 'The site looks for <code>' + escapeHtml(SETTINGS.dataFolder) + 'agenda_' + escapeHtml(state.dayId)
+            + '.csv</code> and <code>hourly_' + escapeHtml(state.dayId) + '.csv</code>. Run the scheduler to create them: '
+            + 'the page will show them by itself within ' + SETTINGS.refreshMinutes + ' minutes.')
+      + '</p><p class="note">Detail: ' + escapeHtml(state.error.message) + '</p></div>';
+    return;
+  }
+  if (state.hourly.length === 0) { content.innerHTML = '<p class="note">Loading…</p>'; return; }
+
+  content.innerHTML =
+      '<h2 style="margin-top:4px">Now</h2>' + htmlNow()
+    + '<h2>The day in figures</h2>' + htmlCards()
+    + '<h2>Hour by hour</h2><p class="note">Solar power left for the tasks after the essential needs of the shelter, in kW.</p>'
+    + htmlHourStrip()
+    + '<h2>Agenda</h2><p class="note">Tick a task when it is done. Purple = mandatory task (marked "forced" by the scheduler).</p>'
+    + htmlTimeline() + htmlAgendaTable()
+    + '<h2>Tasks that could not be planned</h2>' + htmlNotPlanned()
+    + '<h2>Details</h2><div class="charts">' + svgEnergyChart() + svgBatteryChart() + '</div>'
+    + '<footer>Data: ' + escapeHtml(SETTINGS.dataFolder) + 'agenda_' + escapeHtml(state.dayId) + '.csv and hourly_'
+    + escapeHtml(state.dayId) + '.csv, written by the scheduler of the project. Power in kW, energy in kWh '
+    + '(1 kW during 1 hour = 1 kWh). The "done" ticks are kept in this browser for today.</footer>';
+}
+
+function selectDay(dayId) {
+  state.dayId = dayId;
+  state.hourly = []; state.agenda = []; state.error = null;
+  history.replaceState(null, '', '#' + dayId);
+  render();
+  loadDay();
+}
+
+// =====================================================================================
+// START
+// =====================================================================================
+// Look in the outputs folder for every agenda_<day>.csv that has its hourly_<day>.csv:
+// a new agenda written by the scheduler becomes a new tab by itself.
+async function discoverDays() {
+  try {
+    const response = await fetch(SETTINGS.dataFolder, { cache: 'no-store' });
+    if (!response.ok) return;
+    const files = [...(await response.text()).matchAll(/href="([^"?#]+\.csv)"/g)].map(m => decodeURIComponent(m[1]));
+    const ids = files.filter(f => /^agenda_.+\.csv$/.test(f)).map(f => f.slice('agenda_'.length, -'.csv'.length))
+                     .filter(id => files.includes('hourly_' + id + '.csv'));
+    if (ids.length) {
+      SETTINGS.days = ids.map(id => ({ id: id, label: id.charAt(0).toUpperCase() + id.slice(1).replace(/_/g, ' ') }));
+    }
+  } catch (e) { /* no folder listing (for example on GitHub Pages): keep the days of the settings */ }
+  if (!SETTINGS.days.some(d => d.id === state.dayId) && SETTINGS.days.length) state.dayId = SETTINGS.days[0].id;
+}
+
+async function refresh() {
+  await discoverDays();
+  await loadDay();
+}
+
+const fromHash = location.hash.slice(1);
+if (fromHash) state.dayId = fromHash;
+render();
+refresh();
+setInterval(refresh, SETTINGS.refreshMinutes * 60 * 1000);                   // read the files again
+setInterval(() => { if (!state.error && state.hourly.length) render(); else renderStatus(); }, 30 * 1000);  // move "now"
+</script>
+</body>
+</html>
