@@ -4,31 +4,31 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Energy agenda · Refugi de l'Illa</title>
+<link rel="icon" href="data:,">  <!-- no icon file: avoids an error in the browser console -->
 <!--
   Energy agenda of the Refugi de l'Illa
   -------------------------------------
-  A one-file website for the keeper: which task to do at what time, so that the tasks use
-  solar energy instead of the battery or the generator.
+  The website of the keepers: which task to do at what time, so that the tasks use solar energy
+  instead of the battery or the generator.
 
-  DATA   It reads the files written by the scheduler of the project, in the outputs/ folder:
-           outputs/agenda_<day>.csv   one row per task (start, end, power, energy, priority, forced)
-           outputs/hourly_<day>.csv   one row per hour (solar, essential needs, generator, tasks, battery)
-         It reads them again every few minutes: when the scheduler writes new files, the site updates
-         by itself, without reloading the page.
+  TWO PAGES
+    Agenda            the agenda of a day, written by the scheduler of the project:
+                        outputs/agenda_<day>.csv   one row per task (start, end, power, energy, priority, forced)
+                        outputs/hourly_<day>.csv   one row per hour (solar, essential needs, generator, tasks, battery)
+    Tasks & planning  the keepers change the list of their tasks (data/sample/tasks.csv)
+                      and plan a day with one button (the server runs main.py for that day)
 
-  RUN    Run website/run_website.py (in VS Code: open it, then "Run Python File").
-         It starts a small web server for this computer only, writes site_config.js from config.py
-         and opens the site in the web browser. Keep its terminal open while the site is used.
-         (Browsers do not let a page read files directly from the disk: this is why a server is needed.)
-         Online: publish the repository with GitHub Pages; the site updates when new outputs are pushed.
+  UPDATES  The page asks the server every minute if there is something new: a new agenda becomes a new tab,
+           and an agenda computed again replaces the old one, without reloading the page.
 
-  EDIT   Everything that can be changed is in SETTINGS, at the top of the script below.
+  RUN      Run website/run_website.py (in VS Code: open it, then "Run Python File").
+           It starts the server for this computer only and opens the site in the web browser.
 -->
 <style>
   :root {
     --navy: #1f3a5f; --text: #1f2933; --muted: #52606d; --line: #e4e7eb; --bg: #f4f6f8;
     --good: #2e7d32; --small: #a5d6a7; --battery: #dfe6ec; --generator: #ef9a9a;
-    --task: #1f6fb2; --mandatory: #6a1b9a; --now: #d32f2f;
+    --task: #1f6fb2; --fixed: #6a1b9a; --now: #d32f2f; --sun: #f9c74f;
   }
   * { box-sizing: border-box; }
   body { margin: 0; font-family: Arial, Helvetica, sans-serif; background: var(--bg); color: var(--text); }
@@ -37,16 +37,31 @@
   header h1 { margin: 0; font-size: 24px; }
   .clock { font-size: 26px; font-weight: bold; letter-spacing: 1px; }
   .status-line { color: #d6e2f0; font-size: 14px; margin-top: 6px; }
-  .tabs { display: flex; gap: 8px; margin-top: 14px; }
+  .status-line .working { color: var(--sun); font-weight: bold; }
+  .nav { display: flex; gap: 22px; align-items: center; flex-wrap: wrap; margin-top: 14px; }
+  .views { display: flex; gap: 6px; padding-right: 22px; border-right: 1px solid #4d6788; }
+  .views:has(+ .tabs:empty) { border-right: none; }            /* no line when there are no day tabs */
+  .view { background: #2c4f7c; color: white; border: none; border-radius: 6px; padding: 8px 18px;
+          font-size: 15px; font-weight: bold; cursor: pointer; }
+  .view.active { background: var(--sun); color: var(--navy); }
+  .tabs { display: flex; gap: 8px; flex-wrap: wrap; }
   .tab { background: transparent; color: white; border: 1px solid #6b85a6; border-radius: 6px;
-         padding: 7px 16px; font-size: 15px; cursor: pointer; }
+         padding: 7px 14px; font-size: 14px; cursor: pointer; }
   .tab.active { background: white; color: var(--navy); font-weight: bold; }
   main { max-width: 1180px; margin: 0 auto; padding: 22px 32px 48px 32px; }
   h2 { font-size: 19px; margin: 30px 0 10px 0; }
-  .note { color: var(--muted); font-size: 14px; margin: 4px 0 10px 0; }
+  .note { color: var(--muted); font-size: 14px; margin: 4px 0 10px 0; line-height: 1.45; }
   .panel { background: white; border-radius: 8px; padding: 16px 20px; box-shadow: 0 1px 3px rgba(0,0,0,.12); }
-  .message { background: #fff8e1; border-left: 6px solid #f9a825; padding: 16px 20px; border-radius: 6px; }
-  .message code { background: #f1f1f1; padding: 2px 6px; border-radius: 4px; }
+  .message { background: #fff8e1; border-left: 6px solid #f9a825; padding: 14px 20px; border-radius: 6px; line-height: 1.5; }
+  .message.ok { background: #e8f5e9; border-color: var(--good); }
+  .message.error { background: #fdecea; border-color: #c62828; }
+  .message ul { margin: 6px 0 0 0; padding-left: 20px; }
+  .message code, .note code { background: #f1f1f1; padding: 2px 6px; border-radius: 4px; }
+
+  /* Buttons */
+  .btn { border: none; border-radius: 6px; padding: 9px 16px; font-size: 15px; cursor: pointer; background: #e4e7eb; color: var(--text); }
+  .btn.primary { background: var(--task); color: white; font-weight: bold; }
+  .btn.plan { background: var(--good); color: white; font-weight: bold; }
 
   /* "Now" block */
   .now-grid { display: grid; grid-template-columns: 1.2fr 1fr 1fr; gap: 14px; }
@@ -57,7 +72,6 @@
   .now-box.good { background: var(--good); color: white; } .now-box.good .label, .now-box.good .small-text { color: #e8f5e9; }
   .now-box.small { background: var(--small); } .now-box.battery { background: var(--battery); }
   .now-box.generator { background: var(--generator); }
-
   .best-window { margin-top: 14px; background: #e8f5e9; border: 1px solid #a5d6a7; color: #1b5e20;
                  border-radius: 8px; padding: 12px 18px; font-size: 16px; }
   .best-window.none { background: #efebe9; border-color: #bcaaa4; color: #4e342e; }
@@ -87,7 +101,7 @@
   .track.axis { background: none; height: 18px; }
   .tick { position: absolute; font-size: 12px; color: var(--muted); transform: translateX(-50%); }
   .bar { position: absolute; top: 2px; height: 22px; border-radius: 4px; background: var(--task); }
-  .bar.mandatory { background: var(--mandatory); }
+  .bar.fixed { background: var(--fixed); }
   .bar.done { opacity: .3; }
   .bar-label { position: absolute; top: 4px; font-size: 12px; color: #3e4c59; white-space: nowrap; padding: 0 6px; }
   .timeline-body { position: relative; }
@@ -105,8 +119,36 @@
   tr.running td { background: #e3f2fd; }
   tr.not-planned td { background: #fff5f5; }
   .badge { border-radius: 10px; padding: 2px 8px; font-size: 12px; color: white; margin-left: 6px; text-decoration: none; display: inline-block; }
-  .badge.mandatory { background: var(--mandatory); } .badge.running { background: var(--task); }
+  .badge.fixed { background: var(--fixed); } .badge.running { background: var(--task); }
   input[type=checkbox] { width: 18px; height: 18px; cursor: pointer; }
+
+  /* Task editor */
+  .editor td { padding: 6px 6px; }
+  .editor th { padding: 10px 6px; font-size: 13px; }
+  .editor input, .editor select { font-size: 14px; padding: 6px 7px; border: 1px solid #cbd2d9; border-radius: 5px; width: 100%; }
+  .editor input.name { min-width: 230px; }
+  .editor input.time { width: 72px; text-align: center; }
+  .editor input.number { width: 78px; }
+  .editor input:focus, .editor select:focus { outline: 2px solid var(--task); border-color: var(--task); }
+  .editor tr.fixed-row td { background: #f6effa; }
+  .editor .delete { background: none; border: none; color: #9aa5b1; font-size: 18px; cursor: pointer; padding: 4px 8px; }
+  .editor .delete:hover { color: #c62828; }
+  .editor-actions { display: flex; align-items: center; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+  .unsaved { color: #b45309; font-weight: bold; font-size: 14px; margin-left: 8px; }
+  details.help { margin-top: 14px; font-size: 14px; line-height: 1.5; }
+  details.help summary { cursor: pointer; color: var(--task); font-weight: bold; }
+  details.help dt { font-weight: bold; margin-top: 8px; }
+  details.help dd { margin: 2px 0 0 0; color: var(--muted); }
+
+  /* Plan a day */
+  .plan-form { display: flex; gap: 18px; align-items: flex-end; flex-wrap: wrap; }
+  .plan-form label { font-size: 13px; color: var(--muted); display: block; margin-bottom: 4px; }
+  .plan-form input { font-size: 15px; padding: 7px 9px; border: 1px solid #cbd2d9; border-radius: 5px; }
+  #plan-status { margin-top: 14px; }
+  .spinner { display: inline-block; width: 14px; height: 14px; border: 3px solid #c8e6c9; border-top-color: var(--good);
+             border-radius: 50%; animation: spin 1s linear infinite; vertical-align: -2px; margin-right: 8px; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  pre.log { background: #1f2933; color: #e4e7eb; padding: 12px; border-radius: 6px; font-size: 12px; max-height: 300px; overflow: auto; white-space: pre-wrap; }
 
   /* Charts */
   .charts { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
@@ -127,42 +169,53 @@
     <h1 id="title">Energy agenda</h1>
     <div class="clock" id="clock">--:--</div>
   </div>
-  <div class="status-line" id="status-line">Loading the data…</div>
-  <div class="tabs" id="tabs"></div>
+  <div class="status-line" id="status-line">Loading…</div>
+  <div class="nav">
+    <div class="views">
+      <button class="view" id="view-agenda" onclick="showView('agenda')">Agenda</button>
+      <button class="view" id="view-tasks" onclick="showView('tasks')">Tasks &amp; planning</button>
+    </div>
+    <div class="tabs" id="tabs"></div>
+  </div>
 </header>
 
 <main id="content"></main>
 
-<script src="site_config.js"></script>  <!-- written by run_website.py from config.py -->
 <script>
 // =====================================================================================
-// SETTINGS: everything that can be changed is here
+// SETTINGS (the server sends the name of the shelter and the folders, see /api/config)
 // =====================================================================================
 const SETTINGS = {
   shelterName: "Refugi de l'Illa",
-  dataFolder: '../outputs/',              // folder of the scheduler files, seen from website/
-  days: [                                  // one tab per agenda file: outputs/agenda_<id>.csv and hourly_<id>.csv
-    { id: 'sunny',  label: 'Sunny day' },
-    { id: 'cloudy', label: 'Cloudy day' },
-  ],
-  refreshMinutes: 5,                       // read the data files again every 5 minutes
+  outputsFolder: '/outputs/',              // where the server gives the files of the scheduler
+  autoPlanHour: 18,                        // the server plans tomorrow by itself from this hour
+  refreshSeconds: 60,                      // ask the server for news every minute
   goodSurplusKw: 1.0,                      // at least 1 kW of sun above the essential needs = good time for tasks
   timelineStartHour: 6,                    // the agenda timeline goes from 6:00 ...
   timelineEndHour: 22,                     // ... to 22:00
+  maxDateTabs: 7,                          // number of real days shown as tabs (the most recent ones)
 };
-if (typeof SITE_CONFIG !== 'undefined') Object.assign(SETTINGS, SITE_CONFIG);   // same values as config.py
 const PRIORITY_LABELS = { 5: 'very high', 4: 'high', 3: 'medium', 2: 'low', 1: 'very low' };  // 5 = most important
+const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 // =====================================================================================
 // STATE OF THE PAGE
 // =====================================================================================
 const state = {
-  dayId: SETTINGS.days.length ? SETTINGS.days[0].id : '',   // tab shown
-  agenda: [],                   // rows of agenda_<day>.csv
-  hourly: [],                   // rows of hourly_<day>.csv
-  dataTime: null,               // when the scheduler last wrote the files
-  lastCheck: null,              // when the site last read them
+  view: 'agenda',               // 'agenda' or 'tasks'
+  serverDown: false,            // true when run_website.py does not answer
+  days: [],                     // the agendas found by the server: [{id, is_date, computed_epoch}]
+  tasksChanged: null,           // when tasks.csv was last saved (seconds since 1970)
+  dayId: '',                    // tab shown
+  agenda: [], hourly: [],       // rows of agenda_<day>.csv and hourly_<day>.csv
+  dataTime: null,               // when the scheduler wrote the files of this day
   error: null,                  // message shown if the files cannot be read
+  tasks: [], tasksLoaded: false, tasksDirty: false, tasksMessage: null,   // task editor
+  planning: null,               // what the server says about main.py: {running, day, ok, log, started, finished}
+  planMessage: null,            // a message about the last click on "Plan this day"
+  planForm: { day: '', battery: '' },   // values typed in the "Plan a day" form
+  planTimer: null,
 };
 
 // =====================================================================================
@@ -191,6 +244,22 @@ function nowMinutes() {
   const d = new Date();
   return d.getHours() * 60 + d.getMinutes();
 }
+function dateIso(offsetDays) {                      // dateIso(0) = today, dateIso(1) = tomorrow, as '2026-12-01'
+  const d = new Date();
+  d.setDate(d.getDate() + offsetDays);
+  return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+}
+const isDateId = id => /^\d{4}-\d{2}-\d{2}$/.test(id);
+function dayLabel(id) {                             // '2026-12-01' -> 'Tomorrow · Tue 1 Dec', 'sunny' -> 'Test: sunny'
+  if (!isDateId(id)) return 'Test: ' + id.replace(/_/g, ' ');
+  const [y, m, d] = id.split('-').map(Number);
+  const text = WEEKDAYS[new Date(y, m - 1, d).getDay()] + ' ' + d + ' ' + MONTHS[m - 1];
+  if (id === dateIso(0)) return 'Today · ' + text;
+  if (id === dateIso(1)) return 'Tomorrow · ' + text;
+  return text;
+}
+// The "now" boxes and lines only make sense on the day itself (the test days are shown as if they were today)
+const isLiveDay = () => !isDateId(state.dayId) || state.dayId === dateIso(0);
 function formatDateTime(date) {
   return pad(date.getDate()) + '/' + pad(date.getMonth() + 1) + '/' + date.getFullYear()
          + ' ' + pad(date.getHours()) + ':' + pad(date.getMinutes());
@@ -226,11 +295,50 @@ function parseCsv(text) {
   });
 }
 
+// Ask the server (GET), or send it data (POST when a body is given). Answers {ok, status, data}.
+async function api(url, body) {
+  const options = { cache: 'no-store' };
+  if (body !== undefined) {
+    options.method = 'POST';
+    options.headers = { 'Content-Type': 'application/json' };
+    options.body = JSON.stringify(body);
+  }
+  const response = await fetch(url, options);
+  let data = {};
+  try { data = await response.json(); } catch (e) { /* not JSON */ }
+  return { ok: response.ok, status: response.status, data: data };
+}
+
 // =====================================================================================
 // LOADING THE DATA
 // =====================================================================================
+async function loadConfig() {
+  const answer = await api('/api/config');
+  if (answer.ok) Object.assign(SETTINGS, answer.data);
+}
+
+// The list of the agendas: a new agenda written by the scheduler becomes a new tab by itself
+async function loadDays() {
+  const answer = await api('/api/days');
+  if (!answer.ok) return;
+  state.days = answer.data.days;
+  state.tasksChanged = answer.data.tasks_changed;
+  if (!visibleDays().some(d => d.id === state.dayId)) state.dayId = defaultDay();
+}
+function visibleDays() {                            // the most recent real days, then the test days
+  const dates = state.days.filter(d => d.is_date), tests = state.days.filter(d => !d.is_date);
+  return dates.slice(-SETTINGS.maxDateTabs).concat(tests);
+}
+function defaultDay() {                             // today if planned, else tomorrow, else the last day planned
+  const ids = visibleDays().map(d => d.id);
+  if (ids.includes(dateIso(0))) return dateIso(0);
+  if (ids.includes(dateIso(1))) return dateIso(1);
+  const dates = ids.filter(isDateId);
+  return dates.length ? dates[dates.length - 1] : (ids[0] || '');
+}
+
 async function fetchCsv(fileName) {
-  const response = await fetch(SETTINGS.dataFolder + fileName, { cache: 'no-store' });   // always the latest file
+  const response = await fetch(SETTINGS.outputsFolder + fileName, { cache: 'no-store' });   // always the latest file
   if (!response.ok) throw new Error(fileName + ' not found (' + response.status + ')');
   const modified = response.headers.get('Last-Modified');
   return { rows: parseCsv(await response.text()), modified: modified ? new Date(modified) : null };
@@ -238,6 +346,7 @@ async function fetchCsv(fileName) {
 
 async function loadDay() {
   const dayId = state.dayId;
+  if (!dayId) { state.agenda = []; state.hourly = []; if (state.view === 'agenda') render(); return; }
   try {
     const [agendaFile, hourlyFile] = await Promise.all([
       fetchCsv('agenda_' + dayId + '.csv'), fetchCsv('hourly_' + dayId + '.csv')]);
@@ -247,7 +356,7 @@ async function loadDay() {
       id: r.task_id, name: r.name, priority: Number(r.priority),
       start: r.start || null, end: r.end || null,
       powerKw: Number(r.power_kw), energyKwh: Number(r.energy_kwh),
-      forced: String(r.forced).toLowerCase() === 'true',
+      fixed: String(r.forced).toLowerCase() === 'true',  // "forced" = the keepers fixed its start time
     }));
     state.hourly = hourlyFile.rows.map(r => {
       const row = {
@@ -267,16 +376,22 @@ async function loadDay() {
   } catch (err) {
     state.error = err;
   }
-  state.lastCheck = new Date();
-  render();
+  if (state.view === 'agenda') render();
+}
+
+async function loadTasks() {
+  const answer = await api('/api/tasks');
+  state.tasks = answer.data.tasks || [];
+  state.tasksLoaded = true;
+  state.tasksDirty = false;
+  if (answer.data.warning) state.tasksMessage = { kind: '', html: escapeHtml(answer.data.warning) };
 }
 
 // =====================================================================================
-// "DONE" TICKS, kept in this browser for today
+// "DONE" TICKS, kept in this browser
 // =====================================================================================
-function doneKey() {
-  const d = new Date();
-  return 'energy-agenda-done-' + state.dayId + '-' + d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+function doneKey() {                                // a real day keeps its own ticks; a test day keeps them for today
+  return 'energy-agenda-done-' + state.dayId + (isDateId(state.dayId) ? '' : '-' + dateIso(0));
 }
 function getDone() {
   try { return JSON.parse(localStorage.getItem(doneKey()) || '[]'); } catch (e) { return []; }
@@ -289,7 +404,7 @@ function toggleDone(taskId) {
 }
 
 // =====================================================================================
-// PIECES OF THE PAGE
+// AGENDA PAGE
 // =====================================================================================
 function plannedTasks() {
   return state.agenda.filter(t => t.start && t.end)
@@ -319,6 +434,14 @@ const STATUS_TEXT = {
   generator: 'The generator is running',
 };
 
+function htmlBestWindow() {
+  const bestWindow = bestWindowText();
+  return bestWindow
+    ? '<div class="best-window">Best time for energy-hungry tasks: <b>' + bestWindow + '</b> · the sun then gives at least '
+      + SETTINGS.goodSurplusKw + ' kW more than the essential needs.</div>'
+    : '<div class="best-window none">No solar surplus expected: do only the essential tasks and keep the battery for the evening.</div>';
+}
+
 function htmlNow() {
   const now = nowMinutes();
   const hourRow = state.hourly.find(h => h.hour === Math.floor(now / 60));
@@ -346,13 +469,18 @@ function htmlNow() {
           + durationText(toMinutes(next.start) - now) + '</div>'
         : '<div class="big">No more tasks today</div>')
     + '</div>';
+  return '<div class="now-grid">' + energyBox + runningBox + nextBox + '</div>' + htmlBestWindow();
+}
 
-  const bestWindow = bestWindowText();
-  const banner = bestWindow
-    ? '<div class="best-window">Best time for energy-hungry tasks: <b>' + bestWindow + '</b> · the sun then gives at least '
-      + SETTINGS.goodSurplusKw + ' kW more than the essential needs.</div>'
-    : '<div class="best-window none">No solar surplus expected: do only the essential tasks and keep the battery for the evening.</div>';
-  return '<div class="now-grid">' + energyBox + runningBox + nextBox + '</div>' + banner;
+// Warning when the task list was saved after this agenda was computed
+function htmlStaleNotice() {
+  const day = state.days.find(d => d.id === state.dayId);
+  if (!day || !day.is_date || !state.tasksChanged || state.tasksChanged <= day.computed_epoch) return '';
+  const canPlan = day.id >= dateIso(0) && !(state.planning && state.planning.running);
+  return '<div class="message" style="margin-bottom:14px">The task list was changed after this agenda was computed: '
+    + 'it does not include the changes yet.'
+    + (canPlan ? ' <button class="btn plan" style="margin-left:10px" onclick="planDay(\'' + day.id + '\')">Plan this day again</button>' : '')
+    + '</div>';
 }
 
 function htmlCards() {
@@ -371,7 +499,7 @@ function htmlCards() {
 }
 
 function htmlHourStrip() {
-  const currentHour = Math.floor(nowMinutes() / 60);
+  const currentHour = isLiveDay() ? Math.floor(nowMinutes() / 60) : -1;
   const boxes = state.hourly.map(h =>
     '<div class="hour ' + h.status + (h.hour === currentHour ? ' current' : '') + '" title="' + STATUS_TEXT[h.status]
     + '"><b>' + h.hour + 'h</b>' + (h.spareKw > 0 ? '+' : '') + oneDecimal(h.spareKw) + '</div>').join('');
@@ -379,7 +507,7 @@ function htmlHourStrip() {
     + '<span><i class="good"></i>good time for tasks</span><span><i class="small"></i>a little sun left</span>'
     + '<span><i class="battery"></i>the battery supplies the shelter</span>'
     + '<span><i class="generator"></i>the generator is running</span>'
-    + '<span><i style="border:2px solid var(--now)"></i>current hour</span></div>';
+    + (isLiveDay() ? '<span><i style="border:2px solid var(--now)"></i>current hour</span>' : '') + '</div>';
 }
 
 function percentOfTimeline(minutes) {
@@ -401,12 +529,12 @@ function htmlTimeline() {
       ? '<span class="bar-label" style="left:' + right + '%">' + t.start + ' – ' + t.end + '</span>'
       : '<span class="bar-label" style="right:' + (100 - left) + '%">' + t.start + ' – ' + t.end + '</span>';
     return '<div class="row' + (isDone ? ' done' : '') + '"><div class="task-name">' + escapeHtml(t.name) + '</div>'
-      + '<div class="track"><div class="bar' + (t.forced ? ' mandatory' : '') + (isDone ? ' done' : '')
+      + '<div class="track"><div class="bar' + (t.fixed ? ' fixed' : '') + (isDone ? ' done' : '')
       + '" style="left:' + left + '%;width:' + (right - left) + '%"></div>' + label + '</div></div>';
   }).join('');
 
   const now = nowMinutes();
-  const inRange = now >= SETTINGS.timelineStartHour * 60 && now <= SETTINGS.timelineEndHour * 60;
+  const inRange = isLiveDay() && now >= SETTINGS.timelineStartHour * 60 && now <= SETTINGS.timelineEndHour * 60;
   const nowLine = inRange
     ? '<div class="row" style="position:absolute;inset:0;margin:0;pointer-events:none"><div class="task-name"></div>'
       + '<div style="position:relative;flex:1;height:100%"><div class="now-line" style="left:' + percentOfTimeline(now)
@@ -421,11 +549,11 @@ function htmlAgendaTable() {
   if (planned.length === 0) return '';
   const rows = planned.map(t => {
     const isDone = done.includes(t.id);
-    const isRunning = !isDone && toMinutes(t.start) <= now && now < toMinutes(t.end);
+    const isRunning = isLiveDay() && !isDone && toMinutes(t.start) <= now && now < toMinutes(t.end);
     return '<tr class="' + (isDone ? 'done' : isRunning ? 'running' : '') + '">'
       + '<td><input type="checkbox" ' + (isDone ? 'checked' : '') + ' onchange="toggleDone(\'' + escapeHtml(t.id) + '\')"></td>'
       + '<td class="num"><b>' + t.start + ' – ' + t.end + '</b></td>'
-      + '<td>' + escapeHtml(t.name) + (t.forced ? '<span class="badge mandatory">mandatory</span>' : '')
+      + '<td>' + escapeHtml(t.name) + (t.fixed ? '<span class="badge fixed">fixed time</span>' : '')
       + (isRunning ? '<span class="badge running">now</span>' : '') + '</td>'
       + '<td>' + (PRIORITY_LABELS[t.priority] || t.priority) + '</td>'
       + '<td class="num">' + oneDecimal(t.powerKw) + ' kW</td><td class="num">' + oneDecimal(t.energyKwh) + ' kWh</td></tr>';
@@ -472,7 +600,8 @@ function hourAxis(width, height, margin, xOf) {
   }
   return svg;
 }
-function nowMarker(xOf, top, bottom) {
+function nowMarker(xOf, top, bottom) {                 // dashed red line at the current hour
+  if (!isLiveDay()) return '';
   const x = xOf(nowMinutes() / 60 - 0.5);
   return '<line x1="' + x + '" x2="' + x + '" y1="' + top + '" y2="' + bottom + '" stroke="#d32f2f" stroke-width="1.5" stroke-dasharray="4 3"/>';
 }
@@ -522,61 +651,248 @@ function svgBatteryChart() {
   svg += nowMarker(xOf, M.top, H - M.bottom);
   return '<div class="chart"><h3>Energy stored in the battery (end of each hour)</h3>'
     + '<svg viewBox="0 0 ' + W + ' ' + H + '">' + svg + '</svg>'
-    + '<div class="chart-legend"><span><i style="background:#d32f2f;height:2px"></i>now</span></div></div>';
+    + (isLiveDay() ? '<div class="chart-legend"><span><i style="background:#d32f2f;height:2px"></i>now</span></div>' : '') + '</div>';
+}
+
+function htmlAgendaPage() {
+  if (location.protocol === 'file:') {
+    return '<div class="message"><b>The site must be opened through its server.</b><p>Run '
+      + '<code>website/run_website.py</code> (in VS Code: open it, then Run Python File). It starts the site and opens it '
+      + 'at the right address.</p></div>';
+  }
+  if (!state.dayId) {
+    return '<div class="message"><b>No agenda yet.</b><p>Check the list of tasks, then plan a day: the agenda appears here '
+      + 'by itself. Every evening from ' + hourText(SETTINGS.autoPlanHour) + ' the site also plans the next day on its own.</p>'
+      + '<button class="btn primary" onclick="showView(\'tasks\')">Go to Tasks &amp; planning</button></div>';
+  }
+  if (state.error) {
+    return '<div class="message"><b>The agenda of this day cannot be read.</b><p class="note">Detail: '
+      + escapeHtml(state.error.message) + '</p></div>';
+  }
+  if (state.hourly.length === 0) return '<p class="note">Loading…</p>';
+
+  const live = isLiveDay();
+  return htmlStaleNotice()
+    + (live ? '<h2 style="margin-top:4px">Now</h2>' + htmlNow()
+            : '<h2 style="margin-top:4px">' + escapeHtml(dayLabel(state.dayId)) + '</h2>' + htmlBestWindow())
+    + '<h2>The day in figures</h2>' + htmlCards()
+    + '<h2>Hour by hour</h2><p class="note">Solar power left for the tasks after the essential needs of the shelter, in kW.</p>'
+    + htmlHourStrip()
+    + '<h2>Agenda</h2><p class="note">Tick a task when it is done. Purple = fixed time: the keepers set its start in the task list '
+    + '(task already done, or that must start at that time).</p>'
+    + htmlTimeline() + htmlAgendaTable()
+    + '<h2>Tasks that could not be planned</h2>' + htmlNotPlanned()
+    + '<h2>Details</h2><div class="charts">' + svgEnergyChart() + svgBatteryChart() + '</div>'
+    + '<footer>Data: outputs/agenda_' + escapeHtml(state.dayId) + '.csv and outputs/hourly_' + escapeHtml(state.dayId)
+    + '.csv, written by the scheduler of the project. Power in kW, energy in kWh (1 kW during 1 hour = 1 kWh). '
+    + 'The "done" ticks are kept in this browser.</footer>';
+}
+
+// =====================================================================================
+// TASKS & PLANNING PAGE
+// =====================================================================================
+function energyText(t) {                            // energy of a task = power x duration (like schedule.py)
+  const kwh = Number(t.power_kw) * Number(t.duration_min) / 60;
+  return isFinite(kwh) && kwh > 0 ? oneDecimal(kwh) + ' kWh' : '–';
+}
+
+function htmlTaskRow(t, i) {
+  const input = (field, cssClass, extra) => '<input class="' + cssClass + '" value="' + escapeHtml(t[field] ?? '') + '" '
+    + extra + ' oninput="editTask(' + i + ', \'' + field + '\', this.value)">';
+  const options = [5, 4, 3, 2, 1].map(p => '<option value="' + p + '"' + (String(t.priority) === String(p) ? ' selected' : '')
+    + '>' + p + ' · ' + PRIORITY_LABELS[p] + '</option>').join('');
+  return '<tr class="' + (t.forced_start ? 'fixed-row' : '') + '" id="task-row-' + i + '">'
+    + '<td>' + input('name', 'name', 'maxlength="80" placeholder="Name of the task"') + '</td>'
+    + '<td><select onchange="editTask(' + i + ', \'priority\', this.value)">' + options + '</select></td>'
+    + '<td>' + input('duration_min', 'number', 'type="number" min="5" step="5"') + '</td>'
+    + '<td>' + input('power_kw', 'number', 'type="number" min="0" step="0.1"') + '</td>'
+    + '<td class="num" id="energy-' + i + '">' + energyText(t) + '</td>'
+    + '<td>' + input('earliest_start', 'time', 'maxlength="5" placeholder="HH:MM"') + '</td>'
+    + '<td>' + input('deadline', 'time', 'maxlength="5" placeholder="HH:MM"') + '</td>'
+    + '<td>' + input('forced_start', 'time', 'maxlength="5" placeholder="–"') + '</td>'
+    + '<td><button class="delete" title="Delete this task" onclick="deleteTask(' + i + ')">✕</button></td></tr>';
+}
+
+function htmlTaskMessage() {
+  const m = state.tasksMessage;
+  return m ? '<div class="message ' + m.kind + '" style="margin-bottom:12px">' + m.html + '</div>' : '';
+}
+
+function htmlTasksPage() {
+  if (location.protocol === 'file:') return htmlAgendaPage();          // same message: start the server
+  if (!state.tasksLoaded) return '<p class="note">Loading the task list…</p>';
+  const rows = state.tasks.map(htmlTaskRow).join('');
+  return '<h2 style="margin-top:4px">Tasks of a day at the shelter</h2>'
+    + '<p class="note">The scheduler places these tasks in every day it plans, at the times with the most sun. '
+    + 'Change the list, <b>save</b> it, then <b>plan the day</b> again below.</p>'
+    + htmlTaskMessage()
+    + '<table class="editor"><tr><th>Task</th><th>Priority</th><th>Duration (min)</th><th>Power (kW)</th><th>Energy</th>'
+    + '<th>Allowed from</th><th>Must end by</th><th>Fixed start</th><th></th></tr>' + rows + '</table>'
+    + '<div class="editor-actions"><button class="btn" onclick="addTask()">+ Add a task</button>'
+    + '<button class="btn primary" onclick="saveTasks()">Save the list</button>'
+    + '<button class="btn" onclick="undoChanges()">Undo the changes</button>'
+    + '<span class="unsaved" id="unsaved">' + (state.tasksDirty ? 'Changes not saved yet' : '') + '</span></div>'
+    + '<details class="help"><summary>How to fill the table</summary><dl>'
+    + '<dt>Priority</dt><dd>When there is not enough sun for everything, the scheduler keeps the tasks with the highest priority (5) first.</dd>'
+    + '<dt>Duration and power</dt><dd>How long the machine runs, and how much power it uses (on its label, in kW = W / 1000). '
+    + 'The energy is computed for you: power × duration.</dd>'
+    + '<dt>Allowed from / must end by</dt><dd>The task can start from the first time and must be finished at the second one. '
+    + 'A wide window gives the scheduler more freedom to find sun.</dd>'
+    + '<dt>Fixed start</dt><dd>Leave it empty in most cases. Fill it when the task was already done, or must start at an exact '
+    + 'time (for example the pump started at 10:30): the scheduler keeps it there and plans the other tasks around it. '
+    + 'It appears in purple in the agenda.</dd></dl></details>'
+    + '<h2>Plan a day</h2>'
+    + '<div class="panel"><div class="plan-form">'
+    + '<div><label for="plan-day">Day</label><input type="date" id="plan-day" value="' + escapeHtml(state.planForm.day || dateIso(1))
+    + '" oninput="state.planForm.day = this.value"></div>'
+    + '<div><label for="plan-battery">Battery at midnight (kWh), optional</label>'
+    + '<input type="number" id="plan-battery" min="0" step="1" placeholder="automatic" style="width:170px" value="'
+    + escapeHtml(state.planForm.battery) + '" oninput="state.planForm.battery = this.value"></div>'
+    + '<div><button class="btn plan" onclick="planDay()">Plan this day</button></div></div>'
+    + '<p class="note" style="margin-top:12px">The site downloads the weather forecast, predicts the solar production and '
+    + 'builds the agenda with the saved task list (main.py). It usually takes about a minute. '
+    + 'Every evening from ' + hourText(SETTINGS.autoPlanHour) + ' it also plans the next day by itself.</p>'
+    + '<div id="plan-status">' + htmlPlanStatus() + '</div></div>';
+}
+
+function htmlPlanStatus() {
+  const p = state.planning, m = state.planMessage;
+  let html = m ? '<div class="message ' + m.kind + '">' + m.html + '</div>' : '';
+  if (!p || !p.day) return html;
+  if (p.running) {
+    html += '<div class="message"><span class="spinner"></span>Planning <b>' + escapeHtml(dayLabel(p.day)) + '</b>… '
+      + '(started at ' + escapeHtml(p.started) + '). You can keep using the site.</div>';
+  } else if (p.ok) {
+    html += '<div class="message ok">✓ The agenda of <b>' + escapeHtml(dayLabel(p.day)) + '</b> is ready (finished at '
+      + escapeHtml(p.finished) + '). <button class="btn primary" style="margin-left:10px" onclick="openDay(\''
+      + escapeHtml(p.day) + '\')">Open the agenda</button></div>';
+  } else if (p.ok === false) {
+    html += '<div class="message error">✗ The planning of <b>' + escapeHtml(dayLabel(p.day)) + '</b> failed (at '
+      + escapeHtml(p.finished) + '). The old agenda, if any, was kept.'
+      + '<details><summary>What main.py said</summary><pre class="log">' + escapeHtml(p.log || '(nothing)') + '</pre></details></div>';
+  }
+  return html;
+}
+
+// ---- actions of the task editor ----
+function editTask(i, field, value) {
+  state.tasks[i][field] = value;
+  state.tasksDirty = true;
+  document.getElementById('energy-' + i).textContent = energyText(state.tasks[i]);
+  document.getElementById('task-row-' + i).className = state.tasks[i].forced_start ? 'fixed-row' : '';
+  document.getElementById('unsaved').textContent = 'Changes not saved yet';
+}
+function addTask() {
+  state.tasks.push({ task_id: '', name: '', priority: '3', duration_min: '60', power_kw: '1.0',
+                     earliest_start: '08:00', deadline: '18:00', forced_start: '' });
+  state.tasksDirty = true;
+  render();
+  const inputs = document.querySelectorAll('.editor input.name');
+  inputs[inputs.length - 1].focus();
+}
+function deleteTask(i) {
+  state.tasks.splice(i, 1);
+  state.tasksDirty = true;
+  render();
+}
+async function undoChanges() {
+  state.tasksMessage = null;
+  await loadTasks();
+  render();
+}
+function cleanTime(text) {                          // '9:30' or '9h30' -> '09:30'
+  text = String(text ?? '').trim().replace(/[hH.]/, ':');
+  return /^\d:\d{2}$/.test(text) ? '0' + text : text;
+}
+async function saveTasks() {
+  state.tasks.forEach(t => ['earliest_start', 'deadline', 'forced_start'].forEach(f => { t[f] = cleanTime(t[f]); }));
+  const answer = await api('/api/tasks', { tasks: state.tasks });
+  if (answer.ok) {
+    await loadTasks();
+    await loadDays();
+    state.tasksMessage = { kind: 'ok', html: '✓ List saved (' + answer.data.count + ' tasks). The agendas already '
+      + 'computed do not change: plan a day below to use the new list.' };
+  } else {
+    const errors = answer.data.errors || [answer.data.error || 'The server answered ' + answer.status];
+    state.tasksMessage = { kind: 'error', html: '<b>Nothing was saved. Please correct:</b><ul>'
+      + errors.map(e => '<li>' + escapeHtml(e) + '</li>').join('') + '</ul>' };
+  }
+  render();
+}
+
+// ---- planning ----
+async function planDay(day) {
+  const battery = day ? '' : state.planForm.battery;
+  day = day || state.planForm.day || dateIso(1);
+  if (state.tasksDirty) {
+    state.planMessage = { kind: 'error', html: 'Save the task list first: the planning uses the saved list.' };
+    showView('tasks');
+    return;
+  }
+  const answer = await api('/api/plan', { day: day, battery_kwh: battery });
+  state.planMessage = answer.ok ? null : { kind: 'error', html: escapeHtml(answer.data.error || 'Error ' + answer.status) };
+  await checkPlanning();
+  render();
+}
+// Ask the server how main.py is going: every 2 seconds while it runs
+async function checkPlanning() {
+  clearTimeout(state.planTimer);
+  const answer = await api('/api/plan');
+  if (!answer.ok) return;
+  const wasRunning = state.planning && state.planning.running;
+  state.planning = answer.data;
+  if (state.planning.running) {
+    state.planTimer = setTimeout(checkPlanning, 2000);
+  } else if (wasRunning) {                          // it just finished: show the new agenda by itself
+    await loadDays();
+    if (state.view === 'agenda') await loadDay();
+  }
+  const box = document.getElementById('plan-status');
+  if (box) box.innerHTML = htmlPlanStatus();
+  renderStatus();
+  renderTabs();
+}
+function openDay(dayId) {
+  state.view = 'agenda';
+  selectDay(dayId);
 }
 
 // =====================================================================================
 // DRAWING THE WHOLE PAGE
 // =====================================================================================
 function renderTabs() {
-  document.getElementById('tabs').innerHTML = SETTINGS.days.map(d =>
-    '<button class="tab' + (d.id === state.dayId ? ' active' : '') + '" onclick="selectDay(\'' + d.id + '\')">'
-    + escapeHtml(d.label) + '</button>').join('');
+  const tabs = document.getElementById('tabs');
+  if (state.view !== 'agenda') { tabs.innerHTML = ''; return; }
+  tabs.innerHTML = visibleDays().map(d =>
+    '<button class="tab' + (d.id === state.dayId ? ' active' : '') + '" onclick="selectDay(\'' + escapeHtml(d.id) + '\')">'
+    + escapeHtml(dayLabel(d.id)) + '</button>').join('');
 }
 
 function renderStatus() {
   const parts = [];
-  if (state.dataTime) parts.push('Agenda computed on ' + formatDateTime(state.dataTime));
-  if (state.lastCheck) parts.push('last check ' + pad(state.lastCheck.getHours()) + ':' + pad(state.lastCheck.getMinutes()));
-  parts.push('updates automatically every ' + SETTINGS.refreshMinutes + ' min');
-  document.getElementById('status-line').textContent = parts.join(' · ');
+  if (state.serverDown) {
+    parts.push('<span class="working">The server does not answer: is run_website.py still running?</span>');
+  } else {
+    if (state.planning && state.planning.running) {
+      parts.push('<span class="working">Planning ' + escapeHtml(dayLabel(state.planning.day)) + '…</span>');
+    }
+    if (state.view === 'agenda' && state.dataTime && state.hourly.length) {
+      parts.push('Agenda computed on ' + formatDateTime(state.dataTime));
+    }
+    parts.push('checks for news every minute');
+  }
+  document.getElementById('status-line').innerHTML = parts.join(' · ');
   const now = nowMinutes();
   document.getElementById('clock').textContent = pad(Math.floor(now / 60)) + ':' + pad(now % 60) + (DEMO_TIME ? ' (demo)' : '');
 }
 
 function render() {
   document.getElementById('title').textContent = SETTINGS.shelterName + ' · Energy agenda';
+  document.getElementById('view-agenda').className = 'view' + (state.view === 'agenda' ? ' active' : '');
+  document.getElementById('view-tasks').className = 'view' + (state.view === 'tasks' ? ' active' : '');
   renderTabs();
   renderStatus();
-  const content = document.getElementById('content');
-
-  if (state.error) {
-    const fromDisk = location.protocol === 'file:';
-    content.innerHTML = '<div class="message"><b>' + (fromDisk ? 'The site must be opened through a web server.'
-        : 'No data for this day yet.') + '</b><p>'
-      + (fromDisk
-          ? 'Run <code>website/run_website.py</code> (in VS Code: open it, then Run Python File). '
-            + 'It starts the site and opens it at the right address.'
-          : 'The site looks for <code>' + escapeHtml(SETTINGS.dataFolder) + 'agenda_' + escapeHtml(state.dayId)
-            + '.csv</code> and <code>hourly_' + escapeHtml(state.dayId) + '.csv</code>. Run the scheduler to create them: '
-            + 'the page will show them by itself within ' + SETTINGS.refreshMinutes + ' minutes.')
-      + '</p><p class="note">Detail: ' + escapeHtml(state.error.message) + '</p></div>';
-    return;
-  }
-  if (state.hourly.length === 0) { content.innerHTML = '<p class="note">Loading…</p>'; return; }
-
-  content.innerHTML =
-      '<h2 style="margin-top:4px">Now</h2>' + htmlNow()
-    + '<h2>The day in figures</h2>' + htmlCards()
-    + '<h2>Hour by hour</h2><p class="note">Solar power left for the tasks after the essential needs of the shelter, in kW.</p>'
-    + htmlHourStrip()
-    + '<h2>Agenda</h2><p class="note">Tick a task when it is done. Purple = mandatory task (marked "forced" by the scheduler).</p>'
-    + htmlTimeline() + htmlAgendaTable()
-    + '<h2>Tasks that could not be planned</h2>' + htmlNotPlanned()
-    + '<h2>Details</h2><div class="charts">' + svgEnergyChart() + svgBatteryChart() + '</div>'
-    + '<footer>Data: ' + escapeHtml(SETTINGS.dataFolder) + 'agenda_' + escapeHtml(state.dayId) + '.csv and hourly_'
-    + escapeHtml(state.dayId) + '.csv, written by the scheduler of the project. Power in kW, energy in kWh '
-    + '(1 kW during 1 hour = 1 kWh). The "done" ticks are kept in this browser for today.</footer>';
+  document.getElementById('content').innerHTML = state.view === 'agenda' ? htmlAgendaPage() : htmlTasksPage();
 }
 
 function selectDay(dayId) {
@@ -587,36 +903,44 @@ function selectDay(dayId) {
   loadDay();
 }
 
-// =====================================================================================
-// START
-// =====================================================================================
-// Look in the outputs folder for every agenda_<day>.csv that has its hourly_<day>.csv:
-// a new agenda written by the scheduler becomes a new tab by itself.
-async function discoverDays() {
-  try {
-    const response = await fetch(SETTINGS.dataFolder, { cache: 'no-store' });
-    if (!response.ok) return;
-    const files = [...(await response.text()).matchAll(/href="([^"?#]+\.csv)"/g)].map(m => decodeURIComponent(m[1]));
-    const ids = files.filter(f => /^agenda_.+\.csv$/.test(f)).map(f => f.slice('agenda_'.length, -'.csv'.length))
-                     .filter(id => files.includes('hourly_' + id + '.csv'));
-    if (ids.length) {
-      SETTINGS.days = ids.map(id => ({ id: id, label: id.charAt(0).toUpperCase() + id.slice(1).replace(/_/g, ' ') }));
-    }
-  } catch (e) { /* no folder listing (for example on GitHub Pages): keep the days of the settings */ }
-  if (!SETTINGS.days.some(d => d.id === state.dayId) && SETTINGS.days.length) state.dayId = SETTINGS.days[0].id;
+async function showView(view) {
+  state.view = view;
+  render();
+  if (view === 'tasks' && !state.tasksLoaded) { await loadTasks(); render(); }
+  if (view === 'agenda') loadDay();
 }
 
+// =====================================================================================
+// START, then ask the server for news every minute
+// =====================================================================================
 async function refresh() {
-  await discoverDays();
-  await loadDay();
+  try {
+    await loadDays();
+    state.serverDown = false;
+    if (state.view === 'agenda') await loadDay();
+    await checkPlanning();
+  } catch (e) {
+    state.serverDown = true;                        // fetch failed: the server is stopped
+  }
+  renderStatus();
 }
 
-const fromHash = location.hash.slice(1);
-if (fromHash) state.dayId = fromHash;
-render();
-refresh();
-setInterval(refresh, SETTINGS.refreshMinutes * 60 * 1000);                   // read the files again
-setInterval(() => { if (!state.error && state.hourly.length) render(); else renderStatus(); }, 30 * 1000);  // move "now"
+async function start() {
+  const fromHash = location.hash.slice(1);
+  if (fromHash) state.dayId = fromHash;
+  render();
+  if (location.protocol === 'file:') return;
+  try { await loadConfig(); } catch (e) { state.serverDown = true; }
+  await refresh();
+  render();
+}
+
+window.addEventListener('beforeunload', e => { if (state.tasksDirty) { e.preventDefault(); e.returnValue = ''; } });
+start();
+setInterval(refresh, SETTINGS.refreshSeconds * 1000);                       // news from the server
+setInterval(() => {                                                          // move "now" every 30 s
+  if (state.view === 'agenda' && !state.error && state.hourly.length) render(); else renderStatus();
+}, 30 * 1000);
 </script>
 </body>
 </html>
